@@ -1,0 +1,81 @@
+schema_version = 1
+
+[device]
+name = "psyche"
+title = "Xiaomi 12X (psyche, 2112123AC / 2112123AG)"
+soc = "SM8250"
+os_profile = "ipados-17.7.11-21H461"
+summary = "Xiaomi 12X (psyche, SM8250-AC) UniXNU bring-up derived from SM8250 reference ports (UniXNU-alioth / unixnu-munch) and hakios-xiaomi-munch v1.0-k40s-ufs Slot-B UFS dual-boot workflow."
+
+[subsystems.configuration]
+status = "implemented"
+components = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot", "AppleKeyStoreState"]
+findings = [
+  "Xiaomi 12X (psyche) uses Qualcomm SM8250-AC (Snapdragon 870, kona) with qcom,board-id = <0x30 0x00>.",
+  "iPhone10,3 (D22, 1125x2436 @ 3x) ADT personality matches the 1080x2400 20:9 AMOLED panel.",
+]
+next_action = "Read actual userdata first_lba/last_lba from target phone GPT before writing UFS windows."
+
+[subsystems.firmware]
+status = "implemented"
+components = ["DarwinBoot"]
+findings = [
+  "Mu-Silicium UEFI overlay uefi/psychePkg built on top of FFT-infra/uefi-alioth.",
+  "Appended DTB uses qcom,board-id = <0x30 0x00> from psyche-sm8250-overlay.dts.",
+  "DXE Heap sized to 144 MiB (0x93000000 + 0x09000000) for full vendor DXE dispatch.",
+]
+next_action = "Extract psyche-specific PmicDxe/ButtonsDxe from device xbl_a/xbl_b if reference SM8250 DXEs differ."
+
+[subsystems.cpu]
+status = "implemented"
+components = ["ArmCpu"]
+findings = [
+  "4x Cortex-A55 (E cluster) + 4x Cortex-A77 (P cluster), EPSS cpufreq enabled via sheng-cpufreq=3.",
+  "SMP boot args kept disabled for initial bring-up; enable sheng-smp=1 + armcpu-spi-ipi=1 + armcpu-self-ipi=1 after console verification.",
+]
+next_action = "Verify single-core boot to desktop via USB CDC-ACM console before enabling SMP."
+
+[subsystems.storage]
+status = "implemented"
+components = ["ShengUfs", "VirtioMmioBlock", "RamBlock"]
+findings = [
+  "UFS 3.1 host at 0x1d84000, PHY at 0x1d87000, SMMU streams 0x0e0 and 0x4e0 (identical to SM8250 kona).",
+  "Measured on target Xiaomi 12X (256 GB, 8 GiB RAM, Slot A active): userdata is sda36, first_lba=0x2ea400 (3056640), last_lba=0x3b037fa (61880314), lba_bytes=4096 (224.4 GiB); boot_a (sde12) and boot_b (sde37) are 192 MiB each.",
+  "Supports Slot A (Android boot_a) + Slot B (UniXNU boot_b) dual-boot workflow inspired by hakios-xiaomi-munch v1.0-k40s-ufs.",
+]
+next_action = "Build boot.img and verify UFS root mount via fastboot boot."
+
+[subsystems.display]
+status = "implemented"
+components = ["GopFramebuffer"]
+findings = [
+  "1080x2400 AMOLED panel with cont_splash_region at 0x9c000000 + 0x2300000.",
+  "GOP framebuffer presented as 1125x2436 @ 3x logical mode via offline-legacy-logical=1.",
+]
+next_action = "Verify GOP scanout and SpringBoard presentation on hardware."
+
+[subsystems.input]
+status = "implemented"
+components = ["ShengHidInput"]
+findings = [
+  "Unlike K40S (munch, FocalTech FT3658U), Xiaomi 12X (psyche) uses STMicroelectronics ST FTS (st,spi, st_fts_l3a.ftb) on qupv3_se4_spi at 8 MHz, reset GPIO 33, IRQ GPIO 39, AVDD L10C (3.0 V), VDD L7A (1.8 V), 10800x24000 super-resolution.",
+  "StFtsProtocol.c added to kits/psyche-touch alongside FocalTouchProtocol.c; RPMh rails updated to ldoc10 + ldoa7.",
+]
+next_action = "Capture first SPI chip ID (0xA6 0x20000000) and FIFO event packets on real Xiaomi 12X."
+
+[subsystems.gpu]
+status = "planned"
+components = []
+findings = [
+  "Adreno 650 (SM8250-AC) driver recipe (scripts/build-adreno650.py) and kits/pipa/A650Gmu.c included; pipa-gpu disabled for initial GOP bring-up.",
+]
+next_action = "Enable pipa-gpu after GOP desktop and USB debug console are stable."
+
+[subsystems.diagnostics]
+status = "implemented"
+components = ["QcomXnuUsbDebug"]
+findings = [
+  "USB CDC-ACM console (1209:316d) enabled via qcom-usb-debug=1 and qcom-usb-ctl=1.",
+  "On-screen boot progress enabled via boot-progress=2.",
+]
+next_action = "Capture first boot log over USB CDC-ACM from fastboot boot."

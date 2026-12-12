@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Xiaomi 12X (psyche, 2112123AC / 2112123AG), Qualcomm SM8250-AC (Snapdragon 870).
+//
+// Memory banks, reserved regions and enabled peripherals come from the phone's
+// own device tree under Android (kona.dtsi + psyche-sm8250.dtsi of LineageOS
+// android_kernel_xiaomi_sm8250) and from the SM8250 Mu-Silicium platform:
+//   - cont_splash_region: 0x9c000000 + 0x2300000 (1080x2400 AMOLED)
+//   - UFS 3.1 host: 0x1d84000, PHY 0x1d87000 (SMMU streams 0xe0 / 0x4e0)
+//   - Touch: STMicroelectronics ST FTS (st,spi, st_fts_l3a.ftb) on qupv3_se4_spi
+//            at 8 MHz, reset GPIO 33, IRQ GPIO 39, AVDD L10C, VDD L7A, 10800x24000.
+
+/dts-v1/;
+/include/ "sm8250.dtsi"
+
+/ {
+    model = "Xiaomi 12X";
+    compatible = "xiaomi,psyche", "qcom,sm8250";
+
+    memory@80000000 {
+        device_type = "memory";
+        // The 8 GiB model: one bank from 0x80000000, ending at 0xc0000000.
+        // The ADT handoff carries a single dram-base and dram-size, and the
+        // 12 GiB shape would have to include the 69 MiB firmware hole at
+        // 0xbbb00000..0xc0000000 to stay contiguous, so this stays at the
+        // value the archived psyche port booted on hardware.
+        reg = <0 0x80000000 0x2 0x00000000>;
+    };
+
+    reserved-memory {
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+
+        // The firmware hands this region to UniXNU as the initrd payload. Size is the
+        // phone's own cont_splash_region, so the stock ABL keeps the panel powered.
+        splash_region: splash_region@9c000000 {
+            reg = <0 0x9c000000 0 0x2300000>;
+            label = "cont_splash_region";
+        };
+    };
+};
+
+// Enable the CPUs the board runs, the UFS controller and PHY, and the QUPv3
+// serial engine the touch controller is wired to. Leave the GPU disabled until
+// a component with A650 scope is selected.
+&cpu0 { status = "okay"; };
+&cpu1 { status = "okay"; };
+&cpu2 { status = "okay"; };
+&cpu3 { status = "okay"; };
+&cpu4 { status = "okay"; };
+&cpu5 { status = "okay"; };
+&cpu6 { status = "okay"; };
+&cpu7 { status = "okay"; };
+
+// Storage: the UFS host controller and PHY are disabled in sm8250.dtsi and the
+// board enables them for its ShengUfs component.
+&ufs { status = "okay"; };
+&ufsphy { status = "okay"; };
+
+/* Cluster topology, only valid together with native-smp-type-clusters.patch: without it the
+ * topology parser maps a P core to cluster index 1 while MAX_CPU_CLUSTERS is 1 and writes past
+ * the end of cluster_phys_to_logical on the stack (measured: the kernel dies before the console
+ * comes up). The two must be enabled as one change. */
+&cpu0 { unixnu,cluster-type = "E"; };
+&cpu1 { unixnu,cluster-type = "E"; };
+&cpu2 { unixnu,cluster-type = "E"; };
+&cpu3 { unixnu,cluster-type = "E"; };
+&cpu4 { unixnu,cluster-type = "P"; };
+&cpu5 { unixnu,cluster-type = "P"; };
+&cpu6 { unixnu,cluster-type = "P"; };
+&cpu7 { unixnu,cluster-type = "P"; };

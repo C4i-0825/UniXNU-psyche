@@ -1,0 +1,62 @@
+name: Build UniXNU for Xiaomi 12X (psyche)
+
+on:
+  workflow_dispatch:
+    inputs:
+      unique_chip_id:
+        description: 'Stable 64-bit platform unique-chip-id (hex)'
+        required: false
+        default: '0x0012C0DE00012X01'
+      steps:
+        description: 'Build target (preflight | kernel | all)'
+        required: false
+        default: 'all'
+
+jobs:
+  build-psyche:
+    runs-on: macos-15
+    env:
+      UNIXNU_REF: '476ada3f2dc7d764e57ef9bac014f14342c30360'
+      UNIXNU_DISPLAY_ABI_UNQUALIFIED: '1'
+      UNIXNU_UNIQUE_CHIP_ID: ${{ github.event.inputs.unique_chip_id || '0x0012C0DE00012X01' }}
+    steps:
+      - name: Checkout UniXNU-psyche
+        uses: actions/checkout@v4
+        with:
+          path: device
+          submodules: recursive
+
+      - name: Install host tools
+        run: |
+          brew install dtc mtools llvm lld unifdef cmake ninja
+
+      - name: Checkout FFT-infra/UniXNU (pinned SM8250 baseline)
+        run: |
+          git clone --recurse-submodules https://github.com/FFT-infra/UniXNU.git UniXNU
+          git -C UniXNU checkout "$UNIXNU_REF"
+          git -C UniXNU submodule update --init --recursive
+
+      - name: Checkout FFT-infra/uefi-alioth & apply psyche UEFI overlay
+        run: |
+          git clone --recurse-submodules https://github.com/FFT-infra/uefi-alioth.git uefi
+          bash device/uefi/apply.sh "$PWD/uefi"
+
+      - name: Run psyche UEFI preflight checks
+        env:
+          UNIXNU_UEFI: ${{ github.workspace }}/uefi
+        run: |
+          python3 device/scripts/check-psyche.py
+
+      - name: Build XNU kernel, UEFI firmware, payload and boot.img
+        if: ${{ github.event.inputs.steps != 'preflight' }}
+        run: |
+          export PATH="$(brew --prefix llvm)/bin:$PATH"
+          bash device/scripts/build-local.sh "$PWD"
+
+      - name: Upload boot image artifact
+        if: ${{ github.event.inputs.steps == 'all' || github.event.inputs.steps == '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unixnu-psyche-boot-img
+          path: UniXNU/out/psyche/ipados-17.7.11-21H461/psyche/boot*.img
+          if-no-files-found: warn
