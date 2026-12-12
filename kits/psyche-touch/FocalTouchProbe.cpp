@@ -36,10 +36,10 @@ volatile uint32_t native_touch_valid;
 // duplicate symbols the first time the HID object was actually pulled in.
 }
 
-extern "C" bool native_hid_input_requested(void) {
-    // The HID digitizer is always wanted on this board: the FT5652 is the only
-    // touch input, and the consumer is force-linked with the probe archive.
-    return true;
+extern "C" __attribute__((weak)) bool native_hid_input_requested(void) {
+    // Do not spam synthetic Home key presses every 1.1 s once touch is active;
+    // HidInputProbe.cpp overrides this for explicit one-shot commands.
+    return false;
 }
 
 // GPIO_CFG as written and as read back, for the three SPI pins.

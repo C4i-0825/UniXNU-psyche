@@ -50,6 +50,8 @@ volatile uint32_t native_hid_props_status;
 }
 
 bool native_hid_input_requested(void) {
+  if (native_hid_input_command != 1) return false;
+  native_hid_input_command = 0;
   return true;
 }
 

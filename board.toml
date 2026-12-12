@@ -499,8 +499,7 @@ kernel_args = [
   # drops them, because publish() finds no sink. Measured 2026-10-28 on boot-usb57: the probe
   # started (TOUCH start=1) and the desktop came up, but nothing reached the system.
   # The reference board passes the same argument.
-  "sheng-touch-hid=1",
-  # Upstream UniXNU/ShengHidInput renamed sheng-touch-hid -> touch-hid (NativeHidInput.cpp:448).
+  # Upstream UniXNU/ShengHidInput checks touch-hid=1 (NativeHidInput.cpp:448).
   "touch-hid=1",
   # sheng-touch-split is not set. It adds a second, touch-only IOHIDDevice next to the
   # combined one, and with both digitizer services present the window server took the one
