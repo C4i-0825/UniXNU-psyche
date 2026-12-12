@@ -17,9 +17,10 @@ kit = "psyche"
 include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "ShengUfs", "VirtioMmioBlock", "RamBlock", "GopFramebuffer", "XnuPrelink", "DarwinBoot", "AppleKeyStoreState", "QcomXnuUsbDebug", "ShengHidInput"]
 
 [userdata]
-# Android's userdata on UFS LUN 0 (sda36), measured directly from Xiaomi 12X (psyche, 256 GB) GPT:
-#   36  3056640 (0x2ea400) .. 61880314 (0x3b037fa), 224.4 GiB, 4096-byte LBA.
-first_lba = 0x2ea400
+# Dedicated 14.0 GiB 'darwin' partition on UFS LUN 0 (sda37) for Slot-A/B dual-boot
+# (Android userdata stays untouched on sda36: 3056640..58209279, 210.4 GiB):
+#   37  58209280 (0x3783400) .. 61880314 (0x3b037fa), 14.0 GiB, 4096-byte LBA.
+first_lba = 0x3783400
 last_lba = 0x3b037fa
 lba_bytes = 4096
 windows = [

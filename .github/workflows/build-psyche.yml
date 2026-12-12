@@ -208,10 +208,25 @@ jobs:
       - name: Free IPSW disk space
         if: always()
         run: |
-          rm -f UniXNU/out/ipsw/*/*.dmg || true
           if [ "$WANT_USERDATA" != "true" ]; then
+            rm -f UniXNU/out/ipsw/*/*.dmg || true
             rm -f UniXNU/.cache/firmware/target-volumes/*.dmg || true
           fi
+
+      - name: Patch NativeUfs to target darwin dual-boot partition
+        if: ${{ inputs.steps != 'firmware' }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          patched = 0
+          for p in list(Path('UniXNU/out/feeds').glob('**/RootLayout.h')) + list(Path('UniXNU/out/psyche').glob('**/RootLayout.h')):
+              txt = p.read_text()
+              if 'wanted[] = "userdata"' in txt:
+                  p.write_text(txt.replace('wanted[] = "userdata"', 'wanted[] = "darwin"'))
+                  print('Patched', p)
+                  patched += 1
+          assert patched > 0, 'RootLayout.h not found to patch wanted[] = "darwin"'
+          PY
 
       - name: Build kernel (two-pass)
         if: ${{ inputs.steps != 'firmware' }}
@@ -277,6 +292,24 @@ jobs:
         run: |
           df -h "$GITHUB_WORKSPACE"
           ./unixnu build userdata
+          UD=$(find out -maxdepth 6 -name 'userdata-root.img' | head -n 1 || true)
+          if [ -n "$UD" ]; then
+            ls -lh "$UD"
+            mkdir -p "$GITHUB_WORKSPACE/userdata-artifact"
+            gzip -1 -c "$UD" > "$GITHUB_WORKSPACE/userdata-artifact/darwin-root.img.gz"
+            cp "${UD%.img}.json" "$GITHUB_WORKSPACE/userdata-artifact/darwin-root.json" 2>/dev/null || true
+            ls -lh "$GITHUB_WORKSPACE/userdata-artifact"
+            rm -f "$UD"
+          fi
+
+      - name: Upload darwin-root artifact
+        if: ${{ env.WANT_USERDATA == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: psyche-darwin-root-${{ github.run_number }}
+          path: ${{ github.workspace }}/userdata-artifact
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: Collect outputs
         if: always()
