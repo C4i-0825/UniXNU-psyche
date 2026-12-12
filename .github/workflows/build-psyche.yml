@@ -3,22 +3,42 @@ name: Build UniXNU for Xiaomi 12X (psyche)
 on:
   workflow_dispatch:
     inputs:
-      unique_chip_id:
-        description: 'Stable 64-bit platform unique-chip-id (hex)'
-        required: false
-        default: '0x0012C0DE00012X01'
       steps:
-        description: 'Build target (preflight | kernel | all)'
-        required: false
-        default: 'all'
+        description: "Which images to build"
+        type: choice
+        options:
+          - all
+          - kernel
+          - kernel-payload
+          - boot-image
+          - firmware
+        default: all
+      userdata:
+        description: "Also build the userdata image (~20 GB free)"
+        type: boolean
+        default: false
+      unique_chip_id:
+        description: "Stable 64-bit platform unique-chip-id (hex)"
+        type: string
+        default: "0x0012C0DE00012A01"
+
+concurrency:
+  group: build-psyche-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UNIXNU_REPO: FFT-infra/UniXNU
+  UNIXNU_REF: 476ada3f2dc7d764e57ef9bac014f14342c30360
+  UEFI_REPO: FFT-infra/uefi-alioth
+  UEFI_REF: main
+  DEVICE_NAME: psyche
+  DEFCONFIG: psyche_defconfig
+  WANT_USERDATA: ${{ inputs.userdata && 'true' || 'false' }}
 
 jobs:
   build-psyche:
-    runs-on: macos-15
-    env:
-      UNIXNU_REF: '476ada3f2dc7d764e57ef9bac014f14342c30360'
-      UNIXNU_DISPLAY_ABI_UNQUALIFIED: '1'
-      UNIXNU_UNIQUE_CHIP_ID: ${{ github.event.inputs.unique_chip_id || '0x0012C0DE00012X01' }}
+    runs-on: macos-26
+    timeout-minutes: 360
     steps:
       - name: Checkout UniXNU-psyche
         uses: actions/checkout@v4
@@ -26,37 +46,281 @@ jobs:
           path: device
           submodules: recursive
 
+      - name: Checkout UniXNU (pinned SM8250 baseline)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UNIXNU_REPO }}
+          ref: ${{ env.UNIXNU_REF }}
+          path: UniXNU
+          submodules: recursive
+
+      - name: Checkout Mu-Silicium base firmware
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UEFI_REPO }}
+          ref: ${{ env.UEFI_REF }}
+          path: uefi
+          submodules: recursive
+
+      - name: Select Xcode
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          [ -n "$XCODE_APP" ] || XCODE_APP=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          echo "DEVELOPER_DIR=$XCODE_APP/Contents/Developer" >> "$GITHUB_ENV"
+          "$XCODE_APP/Contents/Developer/usr/bin/xcodebuild" -version
+
       - name: Install host tools
         run: |
-          brew install dtc mtools llvm lld unifdef cmake ninja
+          brew install llvm lld mtools dtc
+          if ! command -v unifdef >/dev/null; then
+            brew install unifdef
+            echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
+          fi
 
-      - name: Checkout FFT-infra/UniXNU (pinned SM8250 baseline)
+      - name: Report toolchain
         run: |
-          git clone https://github.com/FFT-infra/UniXNU.git UniXNU
-          git -C UniXNU checkout "$UNIXNU_REF"
-          git -C UniXNU submodule update --init --recursive
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          python3 --version
+          df -h "$GITHUB_WORKSPACE"
 
-      - name: Checkout FFT-infra/uefi-alioth & apply psyche UEFI overlay
+      - name: Apply psyche UEFI overlay
         run: |
-          git clone --recurse-submodules https://github.com/FFT-infra/uefi-alioth.git uefi
-          bash device/uefi/apply.sh "$PWD/uefi"
+          chmod +x device/uefi/apply.sh
+          device/uefi/apply.sh "$GITHUB_WORKSPACE/uefi"
 
-      - name: Run psyche UEFI preflight checks
+      - name: Resolve configuration
+        working-directory: UniXNU
+        run: ./unixnu defconfig "$DEFCONFIG" -D "$GITHUB_WORKSPACE/device"
+
+      - name: Restore source cache
+        uses: actions/cache/restore@v4
+        with:
+          path: UniXNU/out/feeds
+          key: feeds-${{ hashFiles('device/unixnu.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            feeds-${{ hashFiles('device/unixnu.lock') }}-
+
+      - name: Restore kernel build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: UniXNU/out/psyche/ipados-17.7.11-21H461/psyche/tree/build
+          key: kbuild-${{ hashFiles('device/unixnu.lock', 'device/board.toml', 'device/configs/psyche_defconfig') }}-${{ github.run_id }}
+          restore-keys: |
+            kbuild-${{ hashFiles('device/unixnu.lock', 'device/board.toml', 'device/configs/psyche_defconfig') }}-
+
+      - name: Fetch sources
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./unixnu fetch
+
+      - name: Assemble build tree
+        working-directory: UniXNU
+        run: |
+          ./unixnu status --json | tee "$GITHUB_WORKSPACE/status.json"
+          ./unixnu tree
+
+      - name: Fetch IPSW volumes over HTTP ranges
+        if: ${{ !(inputs.steps == 'kernel' || inputs.steps == 'firmware') }}
+        working-directory: UniXNU
+        run: |
+          set -o pipefail
+          ./unixnu ipsw fetch OS Cryptex1,SystemOS StaticTrustCache Cryptex1,SystemTrustCache 2>&1 | tee "$RUNNER_TEMP/ipsw.log"
+
+      - name: Build trust cache bundle
+        if: ${{ !(inputs.steps == 'kernel' || inputs.steps == 'firmware') }}
+        working-directory: UniXNU
+        run: |
+          VOL=.cache/firmware/target-volumes
+          mkdir -p "$VOL"
+          python3 "$GITHUB_WORKSPACE/device/scripts/ci/prepare-trust-module.py" \
+            out/ipsw/21H461/044-76040-038.dmg.trustcache "$VOL/static-trustcache.bin" \
+            da88460e6e513438d5307e5c526f76497a74754476a24da29f239f0c90120fc2
+          python3 "$GITHUB_WORKSPACE/device/scripts/ci/prepare-trust-module.py" \
+            out/ipsw/21H461/044-76034-038.dmg.trustcache "$VOL/system-trustcache.bin" \
+            d121ba89167e03aafd00fa687c30cd8ebc4ccafd10c1408adb2ba3de12403651
+          python3 - <<'PY'
+          import hashlib, struct
+          from pathlib import Path
+          vol = Path('.cache/firmware/target-volumes')
+          static = (vol / 'static-trustcache.bin').read_bytes()
+          system = (vol / 'system-trustcache.bin').read_bytes()
+          bundle = struct.pack('<3I', 2, 12, 12 + len(static)) + static + system
+          out = Path('build/original-static-system-trust')
+          out.mkdir(parents=True, exist_ok=True)
+          (out / 'original-static-system.bundle').write_bytes(bundle)
+          print('bundle sha256', hashlib.sha256(bundle).hexdigest())
+          PY
+
+      - name: Prepare Data seed and verified-root policies
+        if: ${{ !(inputs.steps == 'kernel' || inputs.steps == 'firmware') }}
+        working-directory: UniXNU
+        run: |
+          set -o pipefail
+          OS_DMG=$(ls out/ipsw/21H461/044-76040-038.dmg | head -n 1)
+          mkdir -p .cache/firmware/target-volumes/os-mount
+          hdiutil attach -readonly -nobrowse -owners off \
+            -mountpoint .cache/firmware/target-volumes/os-mount "$OS_DMG" \
+            2>&1 | tee "$RUNNER_TEMP/attach.log"
+          python3 scripts/prepare-owner-data-fixture.py 2>&1 | tee "$RUNNER_TEMP/seed.log"
+          WORK=out/psyche/ipados-17.7.11-21H461/psyche
+          python3 "$GITHUB_WORKSPACE/device/scripts/ci/build-root-policy.py" --component os \
+            --dmg "$OS_DMG" --out "$WORK/tree/build/verified-root-os" \
+            --expected-sha256 3f99b859c9728379110b66657c7b15285bcb1925ad8b5726542e2cdcf8b1028d \
+            --expected-blocks 1483785 --expected-uuid 04769D26-2CA0-4825-B443-E2E5F88300F2 \
+            --mountpoint .cache/firmware/target-volumes/os-mount --image-source disk \
+            2>&1 | tee "$RUNNER_TEMP/policy-os.log"
+          python3 "$GITHUB_WORKSPACE/device/scripts/ci/build-root-policy.py" --component systemos \
+            --dmg out/ipsw/21H461/044-76034-038.dmg --out "$WORK/tree/build/verified-root-systemos" \
+            --expected-sha256 b4908cde41d23e6bc05e6af51a2c9eeb00cf0f863a6a18b1600c96a3fd70414f \
+            --expected-blocks 806400 --image-source file \
+            2>&1 | tee "$RUNNER_TEMP/policy-systemos.log"
+          hdiutil detach .cache/firmware/target-volumes/os-mount -force || true
+          mkdir -p build
+          python3 "$GITHUB_WORKSPACE/device/scripts/ci/pack-data-seed.py" \
+            build/owner-data-fixture/owner-data-32.cdr \
+            build/owner-data-fixture/owner-data-32.dbr
+          python3 scripts/seed-data-grow.py --gib 3 \
+            build/owner-data-fixture/owner-data-32.dbr \
+            build/owner-data-fixture/owner-data-3.dbr \
+            2>&1 | tee "$RUNNER_TEMP/grow.log"
+
+      - name: Pin Data seed UUID
+        if: ${{ !(inputs.steps == 'kernel' || inputs.steps == 'firmware') }}
+        working-directory: UniXNU
+        run: |
+          UUID=$(python3 -c "import json;print(json.load(open('build/owner-data-fixture/seed.json'))['volume_uuid'])")
+          echo "Data seed volume UUID: $UUID"
+          python3 - "$GITHUB_WORKSPACE/device/configs/psyche_defconfig" "$UUID" <<'PY'
+          import re, sys
+          path, uuid = sys.argv[1], sys.argv[2]
+          text = open(path).read()
+          text, count = re.subn(r'^CONFIG_XNU_OWNER_DATA_VOLUME_UUID=.*$',
+                                f'CONFIG_XNU_OWNER_DATA_VOLUME_UUID="{uuid}"', text, flags=re.M)
+          if count != 1:
+              raise SystemExit('expected exactly one CONFIG_XNU_OWNER_DATA_VOLUME_UUID line')
+          open(path, 'w').write(text)
+          PY
+          ./unixnu defconfig psyche_defconfig -D "$GITHUB_WORKSPACE/device"
+
+      - name: Free IPSW disk space
+        if: always()
+        run: |
+          rm -f UniXNU/out/ipsw/*/*.dmg || true
+          if [ "$WANT_USERDATA" != "true" ]; then
+            rm -f UniXNU/.cache/firmware/target-volumes/*.dmg || true
+          fi
+
+      - name: Build kernel (two-pass)
+        if: ${{ inputs.steps != 'firmware' }}
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UNIXNU_UEFI: ${{ github.workspace }}/uefi
+          ADRENO650_DRIVER: ${{ github.workspace }}/device/drivers/Adreno650
+          ADRENO650_KITS: ${{ github.workspace }}/device/kits
+          ADRENO650_PACKAGE: ${{ github.workspace }}/UniXNU/out/psyche/ipados-17.7.11-21H461/psyche/tree/kits/psyche
+        run: |
+          set -o pipefail
+          bash "$GITHUB_WORKSPACE/device/scripts/ci/build-kernel.sh" \
+            "$GITHUB_WORKSPACE/UniXNU" "$GITHUB_WORKSPACE/device" \
+            "$GITHUB_WORKSPACE" "$RUNNER_TEMP/device-bootstrap" \
+            2>&1 | tee "$RUNNER_TEMP/kernel.log"
+
+      - name: Build package
+        working-directory: UniXNU
+        run: |
+          set -o pipefail
+          ./unixnu build package 2>&1 | tee "$RUNNER_TEMP/package.log"
+
+      - name: Build firmware
+        working-directory: UniXNU
         env:
           UNIXNU_UEFI: ${{ github.workspace }}/uefi
         run: |
-          python3 device/scripts/check-psyche.py
+          set -o pipefail
+          ./unixnu build firmware --uefi "$GITHUB_WORKSPACE/uefi" 2>&1 | tee "$RUNNER_TEMP/firmware.log"
 
-      - name: Build XNU kernel, UEFI firmware, payload and boot.img
-        if: ${{ github.event.inputs.steps != 'preflight' }}
+      - name: Build payload
+        if: ${{ !(inputs.steps == 'kernel' || inputs.steps == 'firmware') }}
+        working-directory: UniXNU
+        env:
+          UNIXNU_UEFI: ${{ github.workspace }}/uefi
         run: |
-          export PATH="$(brew --prefix llvm)/bin:$PATH"
-          bash device/scripts/build-local.sh "$PWD"
+          set -o pipefail
+          CHIP_ID="${{ inputs.unique_chip_id || '0x0012C0DE00012A01' }}"
+          ./unixnu build payload \
+            --unique-chip-id "$CHIP_ID" \
+            --trust-cache build/original-static-system-trust/original-static-system.bundle \
+            --data-ramdisk build/owner-data-fixture/owner-data-3.dbr \
+            --skip-setup \
+            2>&1 | tee "$RUNNER_TEMP/payload.log"
 
-      - name: Upload boot image artifact
-        if: ${{ github.event.inputs.steps == 'all' || github.event.inputs.steps == '' }}
+      - name: Build boot image
+        if: ${{ success() && !cancelled() && (inputs.steps == 'all' || inputs.steps == 'boot-image' || inputs.steps == '') }}
+        working-directory: UniXNU
+        run: |
+          set -o pipefail
+          ./unixnu bootimg \
+            --uefi "$GITHUB_WORKSPACE/uefi" \
+            --dtb "$GITHUB_WORKSPACE/uefi/Resources/DTBs/psyche.dtb" \
+            2>&1 | tee "$RUNNER_TEMP/bootimg.log"
+
+      - name: Build userdata
+        if: ${{ env.WANT_USERDATA == 'true' }}
+        working-directory: UniXNU
+        run: |
+          df -h "$GITHUB_WORKSPACE"
+          ./unixnu build userdata
+
+      - name: Collect outputs
+        if: always()
+        working-directory: UniXNU
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          if [ -d out ]; then
+            extra=()
+            if [ "$WANT_USERDATA" = "true" ]; then
+              extra=(-o -name 'userdata-root.img' -o -name 'userdata-root.json')
+            fi
+            files=$(find out -maxdepth 6 -type f \( \
+                -name 'boot.img' -o -name 'boot.json' \
+                -o -name 'payload.img' -o -name 'payload.json' \
+                -o -name 'kernel.macho' -o -name 'kernel.macho.adt' \
+                -o -name 'SILICIUM_UEFI.fd' \
+                -o -name '*.log' "${extra[@]}" \) || true)
+            if [ -n "$files" ]; then
+              rsync -R $files "$GITHUB_WORKSPACE/artifacts/"
+            fi
+          fi
+          cp "$GITHUB_WORKSPACE/status.json" "$GITHUB_WORKSPACE/artifacts/" || true
+          fd=$(find "$GITHUB_WORKSPACE/uefi/Build" -name 'SILICIUM_UEFI.fd' 2>/dev/null | head -n 1 || true)
+          if [ -n "$fd" ]; then rsync -R "$fd" "$GITHUB_WORKSPACE/artifacts/"; fi
+          ls -lhR "$GITHUB_WORKSPACE/artifacts" | head -100
+
+      - name: Save source cache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: UniXNU/out/feeds
+          key: feeds-${{ hashFiles('device/unixnu.lock') }}-${{ github.run_id }}
+
+      - name: Save kernel build cache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: UniXNU/out/psyche/ipados-17.7.11-21H461/psyche/tree/build
+          key: kbuild-${{ hashFiles('device/unixnu.lock', 'device/board.toml', 'device/configs/psyche_defconfig') }}-${{ github.run_id }}
+
+      - name: Upload run artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unixnu-psyche-boot-img
-          path: UniXNU/out/psyche/ipados-17.7.11-21H461/psyche/boot*.img
+          name: psyche-${{ github.run_number }}
+          path: ${{ github.workspace }}/artifacts
+          retention-days: 14
           if-no-files-found: warn
