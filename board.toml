@@ -515,7 +515,8 @@ kernel_args = [
   # SMMU leaves CBNDX 0xff in the type (pipa measured 0x000203ff on the same part); the pipa
   # branch of ArmSmmu4K, which kits/ArmSmmu4K now points at, checks only the type. The row to
   # read is "GMUCTX ..." on the console, then "GPUROW13/14".
-  # "pipa-gpu=8",  # dropped: bbc2275 measured that pipa-gpu stops before user space
+  # Adreno 650 stage-1 read-only clock & fuse probe (zero risk; reports GPU m1 on COM5).
+  "pipa-gpu=1",
   # "pcie=9",  # off for the first image: only the read-only step was measured on alioth
   # "pcie_skip=32",
   # Starts the HID publisher itself. The publisher is an IOHIDDevice compiled into this kernel,
