@@ -167,7 +167,7 @@ objs.append(rpmh_obj)
 # Compiling it here as well produced a second, unrebound object in an archive the kernel link
 # does not force-load, so it was dropped and the board ran with no HID device at all.
 
-c_sources = [KIT / "FocalTouchProtocol.c", KIT / "GeniSpi.c", KIT / "PsycheRpmh.c"]
+c_sources = [KIT / "FocalTouchProtocol.c", KIT / "StFtsProtocol.c", KIT / "GeniSpi.c", KIT / "PsycheRpmh.c"]
 for src in c_sources:
     obj = OUT / (src.stem + ".o")
     objs.append(obj)
