@@ -218,14 +218,17 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          patched = 0
+          ok = 0
           for p in list(Path('UniXNU/out/feeds').glob('**/RootLayout.h')) + list(Path('UniXNU/out/psyche').glob('**/RootLayout.h')):
               txt = p.read_text()
               if 'wanted[] = "userdata"' in txt:
                   p.write_text(txt.replace('wanted[] = "userdata"', 'wanted[] = "darwin"'))
                   print('Patched', p)
-                  patched += 1
-          assert patched > 0, 'RootLayout.h not found to patch wanted[] = "darwin"'
+                  ok += 1
+              elif 'wanted[] = "darwin"' in txt:
+                  print('Already patched (from cache):', p)
+                  ok += 1
+          assert ok > 0, 'RootLayout.h not found'
           PY
 
       - name: Build kernel (two-pass)
