@@ -97,6 +97,8 @@ archives = [
   # Adreno650 is not in UniXNU's component catalogue; build-local.sh exports ADRENO650_DRIVER
   # and ADRENO650_KITS. Modes are selected at boot with pipa-gpu=<n>.
   "build-adreno650.py",
+  # Staged AGXAccelerator (IOAcceleratorES subclass) appended into libAdreno740.a for pipa-gpu=12 Metal acceleration.
+  "build-adreno740-accelerator.py",
 ]
 
 [firmware]
@@ -410,7 +412,6 @@ kernel_args = [
   # the cell painter replaced the panic dump, so the argument had been a dead key: present on the
   # command line, read by nothing. The text channel below replaces it properly.
   "sheng-vsync=60",
-  "sheng-vsync-fixed=1",
   # sheng-lite and sheng-disable-watchdogd come from the working port. Both are parsed by
   # package/BootWatchdogPolicy.c, whose only call site is inside `#if XNU_BOOT_PROGRESS` in
   # load_init_program, so they did nothing until psyche_defconfig turned that option on.
@@ -516,8 +517,11 @@ kernel_args = [
   # SMMU leaves CBNDX 0xff in the type (pipa measured 0x000203ff on the same part); the pipa
   # branch of ArmSmmu4K, which kits/ArmSmmu4K now points at, checks only the type. The row to
   # read is "GMUCTX ..." on the console, then "GPUROW13/14".
-  # Adreno 650 full kernel bring-up (mode 11: GMU cold start + GX 670 MHz + masked SMMU + SQE + ZAP + IRQ SPI 300 + user-client self-test).
-  "pipa-gpu=11",
+  # Adreno 650 full Metal GPU acceleration (mode 12: GMU + GX 670 MHz + masked SMMU + SQE + ZAP + IRQ SPI 300 + AGXAccelerator + Turnip/AdrenoMetal).
+  "pipa-gpu=12",
+  "pipa-gpu-pool=256",
+  "sheng-gpu-addon=1",
+  "sheng-fb-gpu=1",
   # "pcie=9",  # off for the first image: only the read-only step was measured on alioth
   # "pcie_skip=32",
   # Starts the HID publisher itself. The publisher is an IOHIDDevice compiled into this kernel,

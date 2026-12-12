@@ -71,10 +71,23 @@ jobs:
 
       - name: Install host tools
         run: |
-          brew install llvm lld mtools dtc
+          brew install llvm lld mtools dtc glslang shaderc spirv-tools ninja bison
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
           if ! command -v unifdef >/dev/null; then
             brew install unifdef
             echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
+          fi
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          if rustup toolchain install 1.98.0 --profile minimal --target aarch64-apple-ios --target aarch64-apple-darwin; then
+            echo "Installed Rust 1.98.0 toolchain"
+          else
+            rustup toolchain install stable --profile minimal --target aarch64-apple-ios --target aarch64-apple-darwin
+            rustup default stable
+            echo "RUST_FALLBACK_STABLE=1" >> "$GITHUB_ENV"
           fi
 
       - name: Report toolchain
@@ -116,6 +129,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: ./unixnu fetch
 
+      - name: Use SM8250-AC ArmCpu (pipa branch) for 8-core E/P Edge SMP
+        run: |
+          git clone --depth 1 --branch pipa https://github.com/xVanTuring/ArmCpu.git "$RUNNER_TEMP/ArmCpu-pipa"
+          cp "$RUNNER_TEMP/ArmCpu-pipa/ArmCpu.cpp" UniXNU/drivers/ArmCpu/ArmCpu.cpp
+          echo "Installed xVanTuring/ArmCpu@pipa ArmCpu.cpp (auto SM8250 SPI IPI + E/P Edge scheduler)"
+
       - name: Assemble build tree
         working-directory: UniXNU
         run: |
@@ -153,6 +172,90 @@ jobs:
           (out / 'original-static-system.bundle').write_bytes(bundle)
           print('bundle sha256', hashlib.sha256(bundle).hexdigest())
           PY
+
+      - name: Restore GPU userspace cache
+        if: ${{ !(inputs.steps == 'kernel' || inputs.steps == 'firmware') }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            UniXNU/.cache/mesa-work
+            UniXNU/.cache/mesa-venv
+            UniXNU/.cache/gpu-reference
+            UniXNU/build/mesa-tu
+            UniXNU/build/mesa-tu-ios
+            UniXNU/build/m2v-target
+          key: gpu-userspace-${{ env.UNIXNU_REF }}-${{ github.run_id }}
+          restore-keys: |
+            gpu-userspace-${{ env.UNIXNU_REF }}-
+
+      - name: Build Adreno Metal and Turnip GPU userspace
+        if: ${{ !(inputs.steps == 'kernel' || inputs.steps == 'firmware') }}
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          mkdir -p .cache/mesa-tools/bin
+          ln -sfn "$(brew --prefix bison)/bin/bison" .cache/mesa-tools/bin/bison
+          if [ ! -x .cache/mesa-venv/bin/meson ]; then
+            python3 -m venv .cache/mesa-venv
+            .cache/mesa-venv/bin/pip install --upgrade pip
+            .cache/mesa-venv/bin/pip install -r scripts/requirements-adreno-compiler.txt
+          fi
+          if [ ! -d .cache/mesa-work/.git ]; then
+            python3 - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+          pins = json.loads(Path('scripts/data/adreno-compiler-inputs.json').read_text())
+          mesa = pins['mesa']
+          dest = Path('.cache/mesa-work')
+          dest.mkdir(parents=True, exist_ok=True)
+          subprocess.run(['git', 'init', '-q', str(dest)], check=True)
+          subprocess.run(['git', '-C', str(dest), 'sparse-checkout', 'init', '--cone'], check=True)
+          subprocess.run(['git', '-C', str(dest), 'sparse-checkout', 'set', *mesa['sparse_directories']], check=True)
+          for url in (mesa.get('mirror'), mesa['repository']):
+              if not url:
+                  continue
+              r = subprocess.run(['git', '-C', str(dest), 'fetch', '--depth', '1', '--filter=blob:none', url, mesa['commit']])
+              if r.returncode == 0:
+                  break
+          else:
+              raise SystemExit('Failed to fetch Mesa commit')
+          subprocess.run(['git', '-C', str(dest), 'checkout', '-q', 'FETCH_HEAD'], check=True)
+          for patch in pins['patches']:
+              subprocess.run(['git', '-C', str(dest), 'apply', str(Path(patch).resolve())], check=True)
+          print('Mesa sparse checkout + patches ready at', mesa['commit'])
+          PY
+          fi
+          if [ ! -d .cache/gpu-reference/metal2vulkan/.git ]; then
+            mkdir -p .cache/gpu-reference
+            python3 - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+          pins = json.loads(Path('scripts/data/gpu-metal-vulkan-inputs.json').read_text())['translator']
+          dest = Path('.cache/gpu-reference/metal2vulkan')
+          subprocess.run(['git', 'init', '-q', str(dest)], check=True)
+          subprocess.run(['git', '-C', str(dest), 'fetch', '--depth', '1', '--filter=blob:none', pins['repository'], pins['commit']], check=True)
+          subprocess.run(['git', '-C', str(dest), 'checkout', '-q', 'FETCH_HEAD'], check=True)
+          print('metal2vulkan ready at', pins['commit'])
+          PY
+          fi
+          if [ "${RUST_FALLBACK_STABLE:-0}" = "1" ]; then
+            python3 - <<'PY'
+          from pathlib import Path
+          p = Path('scripts/build-adreno-metal-bridge.py')
+          txt = p.read_text()
+          txt = txt.replace("'+1.98.0', ", "")
+          txt = txt.replace("'rust-version = \"1.98\"', ", "")
+          p.write_text(txt)
+          print('Patched build-adreno-metal-bridge.py for stable Rust')
+          PY
+          fi
+          python3 scripts/build-turnip-darwin.py --target host 2>&1 | tee "$RUNNER_TEMP/turnip-host.log"
+          python3 scripts/build-turnip-darwin.py --target ios 2>&1 | tee "$RUNNER_TEMP/turnip-ios.log"
+          python3 scripts/build-adreno-metal-plugin.py 2>&1 | tee "$RUNNER_TEMP/metal-plugin.log"
+          python3 scripts/make-owner-trust-bundle.py 2>&1 | tee "$RUNNER_TEMP/owner-trust.log"
+          python3 scripts/make-gpu-addon.py --publish --clients iconservicesagent,Preferences \
+            build/adreno-metal-plugin/gpu-addon-clients.bin 2>&1 | tee "$RUNNER_TEMP/gpu-addon.log"
+          ls -lh build/adreno-metal-plugin/owner-trust.bundle build/adreno-metal-plugin/gpu-addon-clients.bin
 
       - name: Prepare Data seed and verified-root policies
         if: ${{ !(inputs.steps == 'kernel' || inputs.steps == 'firmware') }}
@@ -307,7 +410,8 @@ jobs:
           CHIP_ID="${{ inputs.unique_chip_id || '0x0012C0DE00012A01' }}"
           ./unixnu build payload \
             --unique-chip-id "$CHIP_ID" \
-            --trust-cache build/original-static-system-trust/original-static-system.bundle \
+            --owner-trust-cache build/adreno-metal-plugin/owner-trust.bundle \
+            --gpu-addon build/adreno-metal-plugin/gpu-addon-clients.bin \
             --data-ramdisk build/owner-data-fixture/owner-data-3.dbr \
             --skip-setup \
             2>&1 | tee "$RUNNER_TEMP/payload.log"
@@ -387,6 +491,20 @@ jobs:
         with:
           path: UniXNU/out/psyche/ipados-17.7.11-21H461/psyche/tree/build
           key: kbuild-${{ hashFiles('device/unixnu.lock', 'device/board.toml', 'device/configs/psyche_defconfig') }}-${{ github.run_id }}
+
+      - name: Save GPU userspace cache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            UniXNU/.cache/mesa-work
+            UniXNU/.cache/mesa-venv
+            UniXNU/.cache/gpu-reference
+            UniXNU/build/mesa-tu
+            UniXNU/build/mesa-tu-ios
+            UniXNU/build/m2v-target
+          key: gpu-userspace-${{ env.UNIXNU_REF }}-${{ github.run_id }}
 
       - name: Upload run artifacts
         if: always()
