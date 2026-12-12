@@ -271,6 +271,7 @@ jobs:
               c.write_text(ct.replace(marker, "raise SystemExit(0)  # BUILD_ONLY_STOP\n" + marker, 1))
               print('Patched check-turnip-darwin-host.py to stop after building plugin_smoke')
           PY
+          ln -sfn GopFramebuffer drivers/NativeMobileDisplay
           python3 scripts/build-adreno-metal-plugin.py 2>&1 | tee "$RUNNER_TEMP/metal-plugin.log"
           python3 scripts/make-owner-trust-bundle.py 2>&1 | tee "$RUNNER_TEMP/owner-trust.log"
           python3 scripts/make-gpu-addon.py --publish --clients iconservicesagent,Preferences \
