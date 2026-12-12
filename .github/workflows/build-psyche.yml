@@ -224,6 +224,9 @@ jobs:
           ADRENO650_PACKAGE: ${{ github.workspace }}/UniXNU/out/psyche/ipados-17.7.11-21H461/psyche/tree/kits/psyche
         run: |
           set -o pipefail
+          # Restore Unix symlinks for Adreno kits when committed from Windows (core.symlinks=false)
+          ln -sfn "$GITHUB_WORKSPACE/UniXNU/kits/AdrenoPM4" "$GITHUB_WORKSPACE/device/kits/AdrenoPM4"
+          ln -sfn "$GITHUB_WORKSPACE/UniXNU/kits/AdrenoFirmware" "$GITHUB_WORKSPACE/device/kits/AdrenoFirmware"
           bash "$GITHUB_WORKSPACE/device/scripts/ci/build-kernel.sh" \
             "$GITHUB_WORKSPACE/UniXNU" "$GITHUB_WORKSPACE/device" \
             "$GITHUB_WORKSPACE" "$RUNNER_TEMP/device-bootstrap" \
