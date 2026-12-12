@@ -231,6 +231,39 @@ jobs:
           assert ok > 0, 'RootLayout.h not found'
           PY
 
+      - name: Patch ArmSmmu4K for SM8250 QHEE DT-masked GPU/GMU SMRs
+        if: ${{ inputs.steps != 'firmware' }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('device/kits/ArmSmmu4K/ArmSmmu4KStreams.c')
+          txt = p.read_text()
+          if 'qcom_smr_val' not in txt:
+              helper = (
+                  'static uint32_t valid_smr(uint32_t id){return exids(id)?0:UINT32_C(1)<<31;}\n'
+                  '/* SM8250 QHEE requires DT iommus mask bits [30:16] on GPU/GMU SMRs (hakios.adreno.c:1523). */\n'
+                  'static uint32_t qcom_smr_val(uint32_t id, uint16_t sid) {\n'
+                  '    uint32_t mask = (sid == 0u) ? 0x401u : (sid == 5u ? 0x400u : 0u);\n'
+                  '    return valid_smr(id) | (mask << 16) | sid;\n'
+                  '}\n'
+              )
+              old_v = 'static uint32_t valid_smr(uint32_t id){return exids(id)?0:UINT32_C(1)<<31;}\n'
+              assert old_v in txt, 'valid_smr not found'
+              txt = txt.replace(old_v, helper, 1)
+              txt = txt.replace('valid_smr(r->id0)|s[own].sid', 'qcom_smr_val(r->id0,s[own].sid)')
+              txt = txt.replace('valid_smr(state->id0)|state->streams[i].sid', 'qcom_smr_val(state->id0,state->streams[i].sid)')
+              txt = txt.replace('valid_smr(r->id0)|s->streams[i].sid', 'qcom_smr_val(r->id0,s->streams[i].sid)')
+              txt = txt.replace('valid_smr(r->id0)|s[i].sid', 'qcom_smr_val(r->id0,s[i].sid)')
+              txt = txt.replace('if(value!=bank){status=ArmSmmu4KStateMismatch;goto failed;}',
+                                'if((value&0x300ffu)!=(bank&0xffu)){status=ArmSmmu4KStateMismatch;goto failed;}')
+              txt = txt.replace('s2cr!=(bank|valid_s2cr(r->id0))',
+                                '(s2cr&0x300ffu)!=(bank&0xffu)')
+              txt = txt.replace('s2cr!=(s->bank|valid_s2cr(r->id0))',
+                                '(s2cr&0x300ffu)!=(s->bank&0xffu)')
+              p.write_text(txt)
+              print('Patched', p)
+          PY
+
       - name: Build kernel (two-pass)
         if: ${{ inputs.steps != 'firmware' }}
         working-directory: UniXNU

@@ -410,6 +410,7 @@ kernel_args = [
   # the cell painter replaced the panic dump, so the argument had been a dead key: present on the
   # command line, read by nothing. The text channel below replaces it properly.
   "sheng-vsync=60",
+  "sheng-vsync-fixed=1",
   # sheng-lite and sheng-disable-watchdogd come from the working port. Both are parsed by
   # package/BootWatchdogPolicy.c, whose only call site is inside `#if XNU_BOOT_PROGRESS` in
   # load_init_program, so they did nothing until psyche_defconfig turned that option on.
@@ -493,7 +494,6 @@ kernel_args = [
   # the USB PHY rail down? The CDC device leaves the bus at t~5 s, which is when that vote runs.
   # Touch is off for this round only.
   "native-touch=1",
-  "native-touch-trace=1",
   # The HID half. NativeHidInput only registers the touch sink when this argument is 1
   # (ShengHidInput-*/NativeHidInput.cpp:291,303); without it the frame loop reads contacts and
   # drops them, because publish() finds no sink. Measured 2026-10-28 on boot-usb57: the probe
@@ -516,8 +516,8 @@ kernel_args = [
   # SMMU leaves CBNDX 0xff in the type (pipa measured 0x000203ff on the same part); the pipa
   # branch of ArmSmmu4K, which kits/ArmSmmu4K now points at, checks only the type. The row to
   # read is "GMUCTX ..." on the console, then "GPUROW13/14".
-  # Adreno 650 stage-1 read-only clock & fuse probe (zero risk; reports GPU m1 on COM5).
-  "pipa-gpu=1",
+  # Adreno 650 full kernel bring-up (mode 11: GMU cold start + GX 670 MHz + masked SMMU + SQE + ZAP + IRQ SPI 300 + user-client self-test).
+  "pipa-gpu=11",
   # "pcie=9",  # off for the first image: only the read-only step was measured on alioth
   # "pcie_skip=32",
   # Starts the HID publisher itself. The publisher is an IOHIDDevice compiled into this kernel,

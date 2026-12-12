@@ -240,8 +240,11 @@ void gmuState(const gpb_io &io, gpb_result &r, uint32_t cx_gmu, uint32_t ahb) {
 
 // Mode 7. The GMU's SMMU context: the whole adreno SMMU window (DTS kgsl-smmu@3da0000 size 0x10000), bank 1 / ASID 1 (Linux
 // gives bank 0 to the GPU), the GMU kernel stream 5 and, for its mask 0x400, 0x405 on the next SMR.
+// Xiaomi 12X (SM8250-AC) QHEE hypervisor requires DT-masked SMRs (hakios.adreno.c:1523):
+//   gmu_kernel: iommus = <0x182 0x05 0x400> -> 1 slot with SMR = 0x84000005
+//   gfx3d_user: iommus = <0x182 0x00 0x401> -> 1 slot with SMR = 0x84010000
 constexpr uint64_t kSmmuWindow = 0x10000, kPdcPhys = 0x0b290000, kPdcBytes = 0x10000;
-constexpr unsigned kGmuBank = 1, kGmuAsid = 1, kGmuSlots[2] = {2, 3}, kGmuSids[2] = {5, 0x405};
+constexpr unsigned kGmuBank = 1, kGmuAsid = 1, kGmuSlots[1] = {2}, kGmuSids[1] = {5};
 OSSharedPtr<IOMemoryMap> gSmmuMap, gPdcMap, gPayloadMaps[5];
 A650GmuDevice gDevice;
 A650GmuConfig gConfig;
@@ -292,86 +295,9 @@ void gmuColdStart(const gpb_result &r, const gpb_gmu_clock_on &o) {
         memory->release();
     }
     if (!gSmmuMap) {snprintf(ctx, cap, "GMUCTX nomap"); changed(); return;}
-    // What SMR/S2CR hold for the GMU's two slots *before* the kit programs them. Zero means
-    // the slots are free and the kit's own write failed; non-zero means something else
-    // already owns them, which is what kIOReturnNotPermitted with smr reading back 0 suggests.
-    {
-        volatile uint32_t *s = reinterpret_cast<volatile uint32_t *>(gSmmuMap->getVirtualAddress());
-        // IDR0 carries the SID width at bits[12:9]; scan() derives its sidmask from it and
-        // rejects a stream id wider than that mask before writing anything, so the value is
-        // the difference between "0x405 is legal here" and "it never was".
-        // Four consecutive ID registers. This part's IDR1 is known from a hardware run
-        // (0x20000005); if the block reads as zeros or nonsense, the mapping is not this
-        // SMMU and every conclusion drawn from it is void.
-        // IDR0 is at 0x20 and sCR0 at 0x00 (ArmSmmu4KStreams.c:16); reading offset 0 and
-        // calling it id0 was a mistake that invalidated several rounds of reasoning. 0x48 is
-        // sGFSR, the global fault status, which says whether a rejected write faulted.
-        // Does a write to this window stick at all? Use the highest SMR slot (this part
-        // reports 6), write a valid-looking value, read it back, and put the old value back.
-        // If it reads back unchanged the view cannot write; if it reads back what was written
-        // the view is fine and the kit's own offsets are what to look at.
-        volatile uint32_t *smr5 = &s[0x800 / 4 + 5];
-        const uint32_t was = *smr5, probe_val = 0x8000007fu;
-        *smr5 = probe_val;
-        __asm__ volatile("dsb sy" ::: "memory");
-        const uint32_t got = *smr5;
-        *smr5 = was;
-        __asm__ volatile("dsb sy" ::: "memory");
-        // Same test on a global control register: if sCR0 also refuses, EL1 does not own
-        // this SMMU's writes at all; if it takes, only the stream registers are locked.
-        volatile uint32_t *scr0 = &s[0];
-        const uint32_t scr0_was = *scr0, scr0_val = scr0_was ^ 8u;   // toggle GFIE: a bit that is clear, so a no-op cannot masquerade as success
-        *scr0 = scr0_val;
-        __asm__ volatile("dsb sy" ::: "memory");
-        const uint32_t scr0_got = *scr0; (void)scr0_got;
-        *scr0 = scr0_was;
-        __asm__ volatile("dsb sy" ::: "memory");
-        // sACR says what a non-secure access may do to this register file; and the apps SMMU
-        // gets the same write test, so "this part is configured read-only" can be told apart
-        // from "nothing is writable from EL1 here".
-        uint32_t acr = s[0x10 / 4];
-        uint32_t apps_wrote = 0, apps_got = 0xdeadbeef;
-        IODeviceMemory *am = IODeviceMemory::withRange(0x15000000ULL, 0x10000);
-        if (am) {
-            OSSharedPtr<IOMemoryMap> amap(am->map(kIOMapAnywhere | kIOMapInhibitCache), OSNoRetain);
-            am->release();
-            if (amap) {
-                volatile uint32_t *a = reinterpret_cast<volatile uint32_t *>(amap->getVirtualAddress());
-                // Read only. Writing the apps SMMU's SMR killed this board within
-                // seconds -- it is a live IOMMU, and its slots are in use. That the write
-                // took effect is itself the answer: EL1 is not globally barred from SMMU
-                // writes, so the GPU SMMU's silent refusal is specific to that unit.
-                apps_wrote = a[0x800 / 4 + 5];
-                apps_got = a[0x800 / 4 + 3]; (void)apps_got;
-            }
-        }
-        // The ios-sweet path established an SMMU context on this phone with ml_io_map, and
-        // GPUCC written through an IOMemoryMap does take effect, so the question is whether
-        // this window is writable through a KMA_IO mapping instead. Same write, other view.
-        uint32_t ml_wrote = 0, ml_got = 0xdeadbeef;
-        vm_offset_t ml = ml_io_map_unmappable(0x3da0000, 0x10000, 7);
-        if (ml) {
-            volatile uint32_t *m = reinterpret_cast<volatile uint32_t *>(ml);
-            const uint32_t ml_was = m[0x800 / 4 + 5];
-            ml_wrote = 0x8000007fu;
-            m[0x800 / 4 + 5] = ml_wrote;
-            __asm__ volatile("dsb sy" ::: "memory");
-            ml_got = m[0x800 / 4 + 5];
-            m[0x800 / 4 + 5] = ml_was;
-            __asm__ volatile("dsb sy" ::: "memory");
-            ml_io_unmap(ml, 0x10000);
-        }
-        snprintf(native_gpu_rows[kRowLoad], cap, "PRE acr %08x smr5 %08x->%08x ml %08x->%08x apps5 %08x",
-                 acr, probe_val, got, ml_wrote, ml_got, apps_wrote);
-        // The two target slots are left alone. The kit used to require an unused S2CR to read
-        // exactly FAULT and this block cleared the CBNDX those slots carry, but the pipa kit
-        // this repository now uses treats any FAULT-typed S2CR as free (the same part reads
-        // 0x000203ff on the tablet), and clearing them would write type 0, which the kit then
-        // refuses as busy. Nothing here is written outside the probes' own restore.
-    }
     NativeAdrenoGmuContextReport &g = native_gpu_gmu_context;
     const IOReturn status = NativeAdrenoGmuContextBringupRoutes(reinterpret_cast<volatile uint8_t *>(gSmmuMap->getVirtualAddress()),
-        kSmmuWindow, kGmuBank, kGmuAsid, kGmuSlots, kGmuSids, 2, contextProgress, &g);
+        kSmmuWindow, kGmuBank, kGmuAsid, kGmuSlots, kGmuSids, 1, contextProgress, &g);
     // program_writes is the kit's own count of streams it finished writing: phase 5 with
     // writes 1 means the second stream failed, writes 2 means it got past the loop.
     snprintf(ctx, cap, "GMUCTX step %u status %x kit %u/%u routes %u id2 %x phase %u wr %u rb %u en %u",
@@ -551,7 +477,7 @@ extern volatile uint32_t native_adreno_smmu_coherent_walk, native_adreno_wc_enab
 NativeAdrenoGmuContextReport native_gpu_context;
 uint32_t native_gpu_cp[24];
 }
-constexpr unsigned kGpuBank = 0, kGpuAsid = 2, kGpuSlots[4] = {0, 1, 4, 5}, kGpuSids[4] = {0, 1, 0x400, 0x401};
+constexpr unsigned kGpuBank = 0, kGpuAsid = 2, kGpuSlots[1] = {0}, kGpuSids[1] = {0};
 NativeAdrenoGpuBuffer gNb[5];
 OSSharedPtr<IOMemoryMap> gNbMaps[5];
 volatile uint8_t *gNbCpu[5];
@@ -630,7 +556,7 @@ bool gpuContext() {
     native_adreno_pool_mib = pool;
     NativeAdrenoGmuContextReport &g = native_gpu_context;
     const IOReturn ctx = NativeAdrenoGpuContextBringupRoutes(reinterpret_cast<volatile uint8_t *>(gSmmuMap->getVirtualAddress()),
-        kSmmuWindow, kGpuBank, kGpuAsid, kGpuSlots, kGpuSids, 4, naProgress, &g);
+        kSmmuWindow, kGpuBank, kGpuAsid, kGpuSlots, kGpuSids, 1, naProgress, &g);
     // CB0 ACTLR without CPRE (arm_mmu500_reset, MMU-500 errata 841119/826419), then TLBIALL, TLBSYNC and TLBSTATUS of the bank.
     uint32_t actlr = 0;
     if (!ctx) {
