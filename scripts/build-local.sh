@@ -31,7 +31,7 @@ say "Workspace: $WORK"
 
 if [ ! -d "$WORK/UniXNU/.git" ]; then
   say "Cloning FFT-infra/UniXNU (pinned $UNIXNU_REF)"
-  git clone --recurse-submodules https://github.com/FFT-infra/UniXNU.git "$WORK/UniXNU"
+  git clone https://github.com/FFT-infra/UniXNU.git "$WORK/UniXNU"
   git -C "$WORK/UniXNU" checkout "$UNIXNU_REF"
   git -C "$WORK/UniXNU" submodule update --init --recursive
 fi
