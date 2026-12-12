@@ -16,6 +16,7 @@
 #include "FocalTouchBoard.h"
 #include "PsycheRpmh.h"
 #include "FocalTouchProtocol.h"
+#include "StFtsProtocol.h"
 #include "GeniSpi.h"
 
 extern "C" {
@@ -152,6 +153,8 @@ struct Session {
     IOBufferMemoryDescriptor *dmaMem = nullptr;
     struct geni_spi spi;
     struct Fts5652 chip;
+    struct StFtsState stfts;
+    bool use_stfts = false;
     uint8_t *tx = nullptr, *rx = nullptr;
     uint32_t fail = 0;
     unsigned frames = 0, bad = 0, reads = 0;
@@ -267,22 +270,17 @@ void panelStage(void *ctx, const char *name, unsigned value, int result) {
     native_touch_stage_name[i] = 0;
 }
 
-// Map the touch 12-bit raw coordinates onto the 0.1 mm axes the HID layer expects.
-void publish(const struct Fts5652Contact *c, unsigned count) {
+// Map raw touch coordinates onto the 0.1 mm axes the HID layer expects.
+void publish(const struct Fts5652Contact *c, unsigned count, long axis_x, long axis_y) {
     int xs[12], ys[12], ids[12];
-    /* The part reports 0..8639 x 0..19199, which is the 1080x2400 panel in eighths.
-     * The orientation switches exist because the scan direction is not confirmed on this
-     * board: native-touch-swap, -flip-x and -flip-y each cost only a payload rebuild.
-     * offline-legacy-logical=1 matches the display's 1125x2436 presentation: the panel is
-     * centered in it, so a finger moves by the same (+22, +18) the copy crops. */
     unsigned swap = 0, flipx = 0, flipy = 0, logical = 0;
     PE_parse_boot_argn("native-touch-swap", &swap, sizeof swap);
     PE_parse_boot_argn("native-touch-flip-x", &flipx, sizeof flipx);
     PE_parse_boot_argn("native-touch-flip-y", &flipy, sizeof flipy);
     PE_parse_boot_argn("offline-legacy-logical", &logical, sizeof logical);
     for (unsigned i = 0; i < count && i < 12; ++i) {
-        long px = (long)c[i].x * 1080 / FTS5652_AXIS_X;
-        long py = (long)c[i].y * 2400 / FTS5652_AXIS_Y;
+        long px = (long)c[i].x * 1080 / axis_x;
+        long py = (long)c[i].y * 2400 / axis_y;
         long maxx = 1080, maxy = 2400;
         if (swap) { const long t = px; px = py; py = t; const long m = maxx; maxx = maxy; maxy = m; }
         if (flipx) px = maxx - 1 - px;
@@ -428,25 +426,14 @@ void touchThread(void *arg, wait_result_t) {
          * IOSleep yields the CPU between frames, which a polled input thread must do. */
         IOSleep(TB_FRAME_PERIOD_US / 1000);
         frames = frames + 1;
-        if (frames % TB_REG_POLL_FRAMES == 0) touchHealthCheck(s);
-        /* The part raises its interrupt line while it holds a report: the reference driver for
-         * this SoC family states it as "low = the chip has a report". This loop used to skip
-         * the frame read whenever the line was high, and boot-usb64 saw one report in nine
-         * hundred seconds of polling while the user touched repeatedly.
-         *
-         * The skip is gone. Measured on build-6 (boot-test-diag, 2026-10-29): a loop that only
-         * reads the line and sleeps ran at 2.6 Hz, because a thread with no work leaves the CPU
-         * idle and the 6 ms sleep becomes 385 ms; the same loop with a finger down ran at
-         * 42.6 Hz. Skipping the read therefore made the loop slower, not cheaper: at 2.6 Hz the
-         * "one frame in fifty" fallback sampled the panel once every 19 s, so a 200 ms tap never
-         * produced a contact and SpringBoard never saw a press. Reading every frame is both
-         * faster and the only thing that keeps the thread busy enough for IOSleep(6) to mean
-         * 6 ms. That sleep bounds the bus at ~166 Hz, so there is no overrun to guard against. */
+        if (!s.use_stfts && frames % TB_REG_POLL_FRAMES == 0) touchHealthCheck(s);
         native_touch_irq_level = (unsigned)gpioRead(s, TB_GPIO_IRQ);
         if (native_touch_irq_level == 0) native_touch_irq_low = native_touch_irq_low + 1;
         native_touch_loop_step = 1;
         unsigned count = 0;
-        int rc = fts5652_frame(&s.chip, &count, contacts, 10);
+        int rc = s.use_stfts
+            ? stfts_poll_frame(&s.stfts, &count, contacts, 10)
+            : fts5652_frame(&s.chip, &count, contacts, 10);
         ++s.reads;
         if (rc) {
             ++s.bad;
@@ -476,7 +463,9 @@ void touchThread(void *arg, wait_result_t) {
                 s.chip.rx[7], s.chip.rx[8], s.chip.rx[9], s.chip.rx[10], s.chip.rx[11], s.chip.rx[12]);
             if (n > 0) qcom_usb_debug_write(text, (size_t)n < sizeof(text) ? (size_t)n : sizeof(text) - 1);
         }
-        publish(contacts, count);
+        publish(contacts, count,
+                s.use_stfts ? STFTS_AXIS_X : FTS5652_AXIS_X,
+                s.use_stfts ? STFTS_AXIS_Y : FTS5652_AXIS_Y);
         /* native-touch-trace=1 prints one line per frame with a contact, so a known gesture
          * says which way the panel's axes point without a photograph. Bounded: the loop runs
          * at the frame rate and the console line is a USB transfer. */
@@ -594,30 +583,50 @@ bool touchProbeStart(void) {
     s.chip.io.reset = panelReset;
     s.chip.io.delay_us = ioDelayUs;
     s.chip.io.stage = panelStage;
-    /* Give the part time to finish coming up before the identity read. The board's own driver
-     * allows a full second for this; reading once after 9 ms returned 0xef for every register. */
-    unsigned waited = 0;
-    const int ready = fts5652_wait_ready(&s.chip, 1000, &waited);
-    native_touch_ready_ms = waited;
-    native_touch_ready = ready == 0 ? 1u : 0u;
-    if (fts5652_state(&s.chip, 1)) {
-        native_touch_crc_expected = s.chip.last_crc_expected;
-        native_touch_crc_received = s.chip.last_crc_received;
-        native_touch_hdr0 = s.chip.last_header[0];
-        native_touch_hdr1 = s.chip.last_header[1];
-        native_touch_hdr2 = s.chip.last_header[2];
-        native_touch_hdr3 = s.chip.last_header[3];
-        native_touch_data0 = s.chip.last_data0;
-        native_touch_data1 = s.chip.last_data1;
-        native_touch_data2 = s.chip.last_data2;
-        /* The app id is the two bytes the identity read returns; it is what the support check
-         * compares. Report it and the per-read results. */
-        native_touch_app_id = ((unsigned)s.chip.app[0] << 8) | s.chip.app[1];
-        native_touch_app_rc[0] = (unsigned)s.chip.app_result;
-        native_touch_app_rc[1] = (unsigned)s.chip.rom_result;
-        native_touch_app_rc[2] = (unsigned)s.chip.version_result;
-        fail(s, 8);
-        return false;
+    s.stfts.io = s.chip.io;
+    // Xiaomi 12X (psyche) uses STMicroelectronics ST FTS (st,spi, st_fts_l3a.ftb) on SE4 SPI.
+    // Probe ST FTS first (allowing up to 500 ms for firmware ready after reset), falling back
+    // to FocalTech FT5652 only if ST FTS does not answer.
+    s.use_stfts = false;
+    for (unsigned ms = 0; ms < 500; ms += 25) {
+        if (stfts_probe(&s.stfts) == 0) {
+            s.use_stfts = true;
+            stfts_enable_scan(&s.stfts);
+            native_touch_ready_ms = ms;
+            native_touch_ready = 1u;
+            native_touch_app_id = ((unsigned)s.stfts.chip_id[0] << 8) | s.stfts.chip_id[1];
+            if (&qcom_usb_debug_write) {
+                char msg[96];
+                int n = snprintf(msg, sizeof(msg), "STFTS probed chip_id=%02x%02x waited=%ums\n",
+                                 s.stfts.chip_id[0], s.stfts.chip_id[1], ms);
+                if (n > 0) qcom_usb_debug_write(msg, (size_t)n < sizeof(msg) ? (size_t)n : sizeof(msg) - 1);
+            }
+            break;
+        }
+        IOSleep(25);
+    }
+    if (!s.use_stfts) {
+        unsigned waited = 0;
+        const int ready = fts5652_wait_ready(&s.chip, 1000, &waited);
+        native_touch_ready_ms = waited;
+        native_touch_ready = ready == 0 ? 1u : 0u;
+        if (fts5652_state(&s.chip, 1)) {
+            native_touch_crc_expected = s.chip.last_crc_expected;
+            native_touch_crc_received = s.chip.last_crc_received;
+            native_touch_hdr0 = s.chip.last_header[0];
+            native_touch_hdr1 = s.chip.last_header[1];
+            native_touch_hdr2 = s.chip.last_header[2];
+            native_touch_hdr3 = s.chip.last_header[3];
+            native_touch_data0 = s.chip.last_data0;
+            native_touch_data1 = s.chip.last_data1;
+            native_touch_data2 = s.chip.last_data2;
+            native_touch_app_id = ((unsigned)s.chip.app[0] << 8) | s.chip.app[1];
+            native_touch_app_rc[0] = (unsigned)s.chip.app_result;
+            native_touch_app_rc[1] = (unsigned)s.chip.rom_result;
+            native_touch_app_rc[2] = (unsigned)s.chip.version_result;
+            fail(s, 8);
+            return false;
+        }
     }
     // Frame loop.
     thread_t thread;

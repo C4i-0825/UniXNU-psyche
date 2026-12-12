@@ -274,11 +274,10 @@ kernel_args = [
   # SPIs, and XNU only enables a core's IPI after that core has taken one, so each core has to
   # signal itself. It is a component argument, not one of the documented boot arguments, and is
   # recorded as such in porting.toml.
-  # SMP off for the first K40S image: alioth measured freezes with secondary cores and the
-  # fix is not qualified on this board. Re-add sheng-smp=1, armcpu-spi-ipi=1 and
-  # armcpu-self-ipi=1 together after the console and root volume are confirmed.
-  # "armcpu-spi-ipi=1",
-  # "armcpu-self-ipi=1",
+  # Enable 8-core SMP (4x A55 + 4x A77) now that single-core iOS desktop is verified on psyche.
+  "sheng-smp=1",
+  "armcpu-spi-ipi=1",
+  "armcpu-self-ipi=1",
 
   # CPU frequency: vote each EPSS domain its highest non-turbo level. The register interface is
   # the same qcom-cpufreq-hw-epss one the reference board uses; the kona addresses and the 4/3/1
@@ -494,6 +493,7 @@ kernel_args = [
   # the USB PHY rail down? The CDC device leaves the bus at t~5 s, which is when that vote runs.
   # Touch is off for this round only.
   "native-touch=1",
+  "native-touch-trace=1",
   # The HID half. NativeHidInput only registers the touch sink when this argument is 1
   # (ShengHidInput-*/NativeHidInput.cpp:291,303); without it the frame loop reads contacts and
   # drops them, because publish() finds no sink. Measured 2026-10-28 on boot-usb57: the probe
