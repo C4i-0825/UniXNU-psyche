@@ -71,7 +71,7 @@ jobs:
 
       - name: Install host tools
         run: |
-          brew install llvm lld mtools dtc glslang shaderc spirv-tools ninja bison
+          brew install llvm lld mtools dtc glslang shaderc spirv-tools ninja bison vulkan-headers
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
           if ! command -v unifdef >/dev/null; then
             brew install unifdef
