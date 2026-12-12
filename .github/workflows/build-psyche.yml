@@ -249,8 +249,20 @@ jobs:
           print('Patched build-adreno-metal-bridge.py for stable Rust')
           PY
           fi
-          python3 scripts/build-turnip-darwin.py --target host 2>&1 | tee "$RUNNER_TEMP/turnip-host.log"
-          python3 scripts/build-turnip-darwin.py --target ios 2>&1 | tee "$RUNNER_TEMP/turnip-ios.log"
+          if [ ! -f build/mesa-tu/src/freedreno/vulkan/libvulkan_freedreno.dylib ]; then
+            python3 scripts/build-turnip-darwin.py --target host 2>&1 | tee "$RUNNER_TEMP/turnip-host.log"
+          fi
+          if [ ! -f build/mesa-tu-ios/src/freedreno/vulkan/libvulkan_freedreno.dylib ]; then
+            python3 scripts/build-turnip-darwin.py --target ios 2>&1 | tee "$RUNNER_TEMP/turnip-ios.log"
+          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('drivers/Adreno740/tests/hostsim/host_gpu_service.cpp')
+          txt = p.read_text()
+          if 'proc_selfpid' not in txt:
+              p.write_text(txt + '\nextern "C" int proc_selfpid(void) { return 1; }\n')
+              print('Added proc_selfpid stub to', p)
+          PY
           python3 scripts/build-adreno-metal-plugin.py 2>&1 | tee "$RUNNER_TEMP/metal-plugin.log"
           python3 scripts/make-owner-trust-bundle.py 2>&1 | tee "$RUNNER_TEMP/owner-trust.log"
           python3 scripts/make-gpu-addon.py --publish --clients iconservicesagent,Preferences \
