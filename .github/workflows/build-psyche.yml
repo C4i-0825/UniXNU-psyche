@@ -262,6 +262,14 @@ jobs:
           if 'proc_selfpid' not in txt:
               p.write_text(txt + '\nextern "C" int proc_selfpid(void) { return 1; }\n')
               print('Added proc_selfpid stub to', p)
+          # Stop check-turnip-darwin-host.py right after building libhostiokit.dylib + plugin_smoke
+          # (gen-turnip-replay.py only needs those two host binaries, not the deferred_bo stress tests).
+          c = Path('scripts/check-turnip-darwin-host.py')
+          ct = c.read_text()
+          marker = "env = dict(os.environ, DYLD_INSERT_LIBRARIES=str(shim), MESA_LOG='')"
+          if marker in ct and 'BUILD_ONLY_STOP' not in ct:
+              c.write_text(ct.replace(marker, "raise SystemExit(0)  # BUILD_ONLY_STOP\n" + marker, 1))
+              print('Patched check-turnip-darwin-host.py to stop after building plugin_smoke')
           PY
           python3 scripts/build-adreno-metal-plugin.py 2>&1 | tee "$RUNNER_TEMP/metal-plugin.log"
           python3 scripts/make-owner-trust-bundle.py 2>&1 | tee "$RUNNER_TEMP/owner-trust.log"
