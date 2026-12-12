@@ -67,36 +67,31 @@ int stfts_poll_frame(struct StFtsState *st, unsigned *count,
         if (eid == STFTS_EVT_EMPTY || eid == 0xFFu) {
             break;
         }
-        if (eid == STFTS_EVT_ENTER_PTR || eid == STFTS_EVT_MOTION_PTR || eid == STFTS_EVT_LEAVE_PTR) {
-            // FTM5 pointer event layout:
+        uint8_t enib = eid & 0xF0u;
+        if ((eid & 0x03u) == 0x03u &&
+            (enib == STFTS_EVT_ENTER_NIB || enib == STFTS_EVT_MOTION_NIB || enib == STFTS_EVT_LEAVE_NIB)) {
+            // FTM5 super-resolution pointer event layout (psyche-sm8250.dtsi:
+            // fts,support-super-resolution = <1>, x-max = 10800, y-max = 24000):
+            //   byte 0: [7:4] event nibble (1=enter, 2=motion, 3=leave), [3:2] major[5:4], [1:0]=0x3
             //   byte 1: [7:4] touch_id (0..9), [3:0] touch_type
-            //   byte 2: x[7:0]
-            //   byte 3: [3:0] x[11:8], [7:4] y[3:0]
-            //   byte 4: y[11:4]
-            //   byte 5: pressure / z
-            //   byte 6: major/minor area
-            // Note: in super-resolution firmware (st_fts_l3a.ftb), coordinates may
-            // be 12-bit scaled to 1080x2400 or 14-bit (0..10800 x 0..24000).
+            //   byte 2..3: x (uint16 LE, 0..10800)
+            //   byte 4..5: y (uint16 LE, 0..24000)
+            //   byte 6..7: major/minor + remaining FIFO count
             unsigned tid = (evt[1] >> 4) & 0x0Fu;
             if (tid < STFTS_MAX_CONTACTS) {
-                if (eid == STFTS_EVT_LEAVE_PTR) {
+                if (enib == STFTS_EVT_LEAVE_NIB) {
                     st->active_mask &= (uint8_t)~(1u << tid);
                     st->slots[tid].event = 1;
                 } else {
-                    int x = (int)evt[2] | ((int)(evt[3] & 0x0Fu) << 8);
-                    int y = ((int)(evt[3] >> 4) & 0x0Fu) | ((int)evt[4] << 4);
-                    // Scale 12-bit panel coordinates into STFTS_AXIS space if needed.
-                    if (x <= 1080 && y <= 2400) {
-                        x *= 10;
-                        y *= 10;
-                    }
+                    int x = (int)evt[2] | ((int)evt[3] << 8);
+                    int y = (int)evt[4] | ((int)evt[5] << 8);
                     if (x > STFTS_AXIS_X) x = STFTS_AXIS_X;
                     if (y > STFTS_AXIS_Y) y = STFTS_AXIS_Y;
                     st->slots[tid].id = (int)tid;
                     st->slots[tid].x = x;
                     st->slots[tid].y = y;
-                    st->slots[tid].event = (eid == STFTS_EVT_ENTER_PTR) ? 0 : 2;
-                    st->slots[tid].pressure = evt[5] ? (int)evt[5] : 64;
+                    st->slots[tid].event = (enib == STFTS_EVT_ENTER_NIB) ? 0 : 2;
+                    st->slots[tid].pressure = 64;
                     st->slots[tid].area = evt[6] & 0x0Fu;
                     st->active_mask |= (uint8_t)(1u << tid);
                 }

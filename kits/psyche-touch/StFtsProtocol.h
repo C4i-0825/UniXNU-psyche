@@ -32,19 +32,19 @@ extern "C" {
 #define STFTS_AXIS_X           10800
 #define STFTS_AXIS_Y           24000
 
-// SPI command opcodes (FTM5 SPI protocol).
-#define STFTS_CMD_REG_READ     0xA6u
-#define STFTS_CMD_REG_WRITE    0xA4u
-#define STFTS_CMD_FIFO_READ    0x86u
+// SPI command opcodes (FTM5 4-wire SPI protocol from Xiaomi 12X fts_spi/ftsHardware.h).
+#define STFTS_CMD_REG_READ     0xFBu   // FTS_CMD_HW_REG_R (SPI)
+#define STFTS_CMD_REG_WRITE    0xFAu   // FTS_CMD_HW_REG_W (SPI)
+#define STFTS_CMD_FIFO_READ    0x87u   // FIFO_CMD_READALL / READONE (SPI)
 #define STFTS_CMD_FIFO_READALL 0x87u
-#define STFTS_CMD_SCAN_MODE    0xA0u
+#define STFTS_CMD_SCAN_MODE    0xA0u   // FTS_CMD_SCAN_MODE
 
-// Event packet IDs (byte 0).
+// Event packet IDs (top nibble of byte 0; bits 3:2 carry major[5:4]).
 #define STFTS_EVT_EMPTY        0x00u
 #define STFTS_EVT_CTRL_READY   0x03u
-#define STFTS_EVT_ENTER_PTR    0x13u
-#define STFTS_EVT_MOTION_PTR   0x23u
-#define STFTS_EVT_LEAVE_PTR    0x33u
+#define STFTS_EVT_ENTER_NIB    0x10u
+#define STFTS_EVT_MOTION_NIB   0x20u
+#define STFTS_EVT_LEAVE_NIB    0x30u
 
 struct StFtsState {
     struct Fts5652IO io;
