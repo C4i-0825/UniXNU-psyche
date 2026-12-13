@@ -304,7 +304,7 @@ jobs:
               txt = txt.replace(bounds_old, bounds_new, 1)
 
               src_anchor = (
-                  '        id<MTLBuffer> source = [device_ newBufferWithBytesNoCopy:(void *)frame.base length:frame.bytes options:MTLResourceStorageModeShared deallocator:nil];\n'
+                  '        id<MTLBuffer> source = sourceFor(frame);\n'
                   '        if (!source) return kNoResource;\n'
               )
               scale_block = (
@@ -375,10 +375,10 @@ jobs:
           c.write_text(ct.replace(v_old, v_new, 1))
           print('Patched GpuScanoutClient.h verify() guard for scaled frames')
 
-          # 3) Disable UBWC on Adreno 650 (sysmem,nocb,noubwc) to prevent A650 tile/block corruption
+          # 3) Use sysmem,nocb,noubwc on Adreno 650 to eliminate GMEM 16x4 tile & UBWC corruption
           m = Path('drivers/AdrenoMetal/NativeAdrenoMetalPlugin.mm')
           mt = m.read_text()
-          t_old = 'setenv("TU_DEBUG", "sysmem,nocb", 0);'
+          t_old = 'setenv("TU_DEBUG", "nocb", 0);'
           t_new = 'setenv("TU_DEBUG", "sysmem,nocb,noubwc", 0);'
           assert t_old in mt, 'TU_DEBUG anchor not found in NativeAdrenoMetalPlugin.mm'
           m.write_text(mt.replace(t_old, t_new, 1))
