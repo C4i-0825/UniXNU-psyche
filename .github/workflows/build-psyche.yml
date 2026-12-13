@@ -418,6 +418,7 @@ jobs:
           python3 scripts/make-wallpaper-overlay.py \
             .cache/firmware/target-volumes/os-mount build/wallpaper-overlay \
             2>&1 | tee "$RUNNER_TEMP/wallpaper.log"
+          rm -f build/adreno-metal-plugin/gpu-addon-clients.bin
           python3 scripts/make-gpu-addon.py --publish --clients iconservicesagent,Preferences \
             --wallpaper build/wallpaper-overlay \
             build/adreno-metal-plugin/gpu-addon-clients.bin 2>&1 | tee "$RUNNER_TEMP/gpu-addon.log"
