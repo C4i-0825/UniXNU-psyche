@@ -402,6 +402,34 @@ jobs:
           # Restore Unix symlinks for Adreno kits when committed from Windows (core.symlinks=false)
           ln -sfn "$GITHUB_WORKSPACE/UniXNU/kits/AdrenoPM4" "$GITHUB_WORKSPACE/device/kits/AdrenoPM4"
           ln -sfn "$GITHUB_WORKSPACE/UniXNU/kits/AdrenoFirmware" "$GITHUB_WORKSPACE/device/kits/AdrenoFirmware"
+          ln -sfn "$GITHUB_WORKSPACE/UniXNU/drivers/AdrenoMetal" "$GITHUB_WORKSPACE/device/drivers/AdrenoMetal"
+          # Ensure build-adreno740-accelerator.py creates Adreno740/AdrenoMetal links inside tree at runtime
+          # (since ./unixnu build kernel re-runs ./unixnu tree and cleans unreferenced drivers/).
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('scripts/build-adreno740-accelerator.py')
+          txt = p.read_text()
+          if 'ADRENO650_DRIVER' not in txt:
+              inject = (
+                  "import os\n"
+                  "for _name, _dst in (\n"
+                  "    ('Adreno740', os.environ.get('ADRENO650_DRIVER')),\n"
+                  "    ('AdrenoMetal', os.environ.get('ADRENO_METAL_DRIVER')),\n"
+                  "):\n"
+                  "    if _dst:\n"
+                  "        _link = ROOT / 'drivers' / _name\n"
+                  "        _link.parent.mkdir(parents=True, exist_ok=True)\n"
+                  "        if _link.is_symlink() or _link.exists():\n"
+                  "            _link.unlink()\n"
+                  "        _link.symlink_to(_dst)\n"
+              )
+              anchor = "source = ROOT / 'drivers/Adreno740/NativeAdrenoAccelerator.cpp'\n"
+              assert anchor in txt, 'anchor not found in build-adreno740-accelerator.py'
+              txt = txt.replace(anchor, inject + anchor, 1)
+              p.write_text(txt)
+              print('Patched', p)
+          PY
+          ADRENO_METAL_DRIVER="$GITHUB_WORKSPACE/UniXNU/drivers/AdrenoMetal" \
           bash "$GITHUB_WORKSPACE/device/scripts/ci/build-kernel.sh" \
             "$GITHUB_WORKSPACE/UniXNU" "$GITHUB_WORKSPACE/device" \
             "$GITHUB_WORKSPACE" "$RUNNER_TEMP/device-bootstrap" \
