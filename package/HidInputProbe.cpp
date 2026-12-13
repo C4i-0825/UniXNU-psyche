@@ -16,11 +16,13 @@
 // do exactly this; the only board-specific parts here are the boot argument and the provider.
 #include <IOKit/IOService.h>
 #include <IOKit/IOLib.h>
+#include <libkern/c++/OSArray.h>
 #include <libkern/c++/OSBoolean.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSIterator.h>
 #include <libkern/c++/OSKext.h>
 #include <libkern/c++/OSMetaClass.h>
+#include <libkern/c++/OSNumber.h>
 #include <libkern/c++/OSSymbol.h>
 #include <pexpert/pexpert.h>
 #include <mach/kmod.h>
@@ -90,6 +92,26 @@ extern "C" void native_hid_live_checkpoint(IOService *device) {
   driver->setProperty("DisplayIntegrated", kOSBooleanTrue);
   driver->setProperty("PrimaryUsagePage", (unsigned long long)0x0d, 32);
   driver->setProperty("PrimaryUsage", (unsigned long long)4, 32);
+  // Strip the matching-only Keyboard (0x01, 0x06) usage pair after IOHIDEventDriver has attached,
+  // so iOS does not think a physical hardware keyboard is connected and hide the on-screen keyboard.
+  OSArray *pairs = OSArray::withCapacity(2);
+  if (pairs) {
+    static const uint32_t kPairs[2][2] = {{0x0d, 4}, {0x0c, 1}};
+    for (unsigned i = 0; i < 2; ++i) {
+      OSDictionary *d = OSDictionary::withCapacity(2);
+      OSNumber *pg = OSNumber::withNumber(kPairs[i][0], 32);
+      OSNumber *us = OSNumber::withNumber(kPairs[i][1], 32);
+      if (d && pg && us) {
+        d->setObject("DeviceUsagePage", pg);
+        d->setObject("DeviceUsage", us);
+        pairs->setObject(d);
+      }
+      OSSafeReleaseNULL(pg);
+      OSSafeReleaseNULL(us);
+      OSSafeReleaseNULL(d);
+    }
+    driver->setProperty("DeviceUsagePairs", pairs);
+  }
   native_hid_props_status = 1;
   // backboardd's digitizer filter is {DeviceUsagePage, DeviceUsage, Built-In}, and the event
   // service's provider is the interface those are read from on some paths. Both levels get
@@ -99,8 +121,10 @@ extern "C" void native_hid_live_checkpoint(IOService *device) {
     interface->setProperty("DisplayIntegrated", kOSBooleanTrue);
     interface->setProperty("PrimaryUsagePage", (unsigned long long)0x0d, 32);
     interface->setProperty("PrimaryUsage", (unsigned long long)4, 32);
+    if (pairs) interface->setProperty("DeviceUsagePairs", pairs);
     native_hid_props_status = 2;
   }
+  OSSafeReleaseNULL(pairs);
 }
 
 // Runs once, from native_legacy_display_late_probe, after the display and the touch core are up.
