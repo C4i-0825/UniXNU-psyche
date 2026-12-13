@@ -357,10 +357,8 @@ kernel_args = [
   "offline-legacy-pm=1",
   "offline-legacy-register=1",
   "offline-legacy-gop=1",
-  # Presents 1080x2400 as iPhone X 1125x2436 (375x812 pt @ 3x) to eliminate the red status bar warning,
-  # paired with sheng-fb-diff=1 differential scanout copy on the 8-core A77 cluster.
+  # Presents 1080x2400 as iPhone X 1125x2436 (375x812 pt @ 3x) to eliminate the red status bar warning.
   "offline-legacy-logical=1",
-  "sheng-fb-diff=1",
   "offline-legacy-phase=4",
   "offline-legacy-validate=1",
   "offline-legacy-transfer=1",
@@ -481,9 +479,9 @@ kernel_args = [
   # SMMU leaves CBNDX 0xff in the type (pipa measured 0x000203ff on the same part); the pipa
   # branch of ArmSmmu4K, which kits/ArmSmmu4K now points at, checks only the type. The row to
   # read is "GMUCTX ..." on the console, then "GPUROW13/14".
-  # Adreno 650 full Metal GPU acceleration (mode 12: sysmem,nocb avoids GMEM tile corruption; 384 MiB BO pool).
+  # Adreno 650 full Metal GPU acceleration (mode 12: sysmem,nocb avoids GMEM tile corruption; 256 MiB BO pool).
   "pipa-gpu=12",
-  "pipa-gpu-pool=384",
+  "pipa-gpu-pool=256",
   "pipa-turnip-debug=sysmem,nocb",
   "sheng-gpu-addon=1",
   # "pcie=9",  # off for the first image: only the read-only step was measured on alioth
