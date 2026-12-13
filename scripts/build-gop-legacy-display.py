@@ -699,6 +699,26 @@ if _candidate.is_file():
         _link.unlink()
     _link.symlink_to(_candidate.name)
     _alias.with_suffix('.json').write_bytes(_candidate.with_suffix('.json').read_bytes())
+# Remove fake Hardware Keyboard (0x01, 0x06) from ShengHidInput descriptor so iOS does not
+# suppress the on-screen software keyboard; keep Consumer Control (Power/Vol+/Vol-) + Touch.
+_hid_src = (ROOT / 'drivers/ShengHidInput/NativeHidInput.cpp').resolve()
+require(_hid_src.is_file(), f'Missing {_hid_src}')
+_hid_txt = _hid_src.read_text()
+_hid_new_desc = (
+    'static const unsigned char descriptor[]={\n'
+    '    0x05,0x0c,0x09,0x01,0xa1,0x01,\n'
+    '    0x85,0x02,0x09,0x40,0x09,0x30,0x09,0xe9,0x09,0xea,0x15,0x00,0x25,0x01,\n'
+    '    0x75,0x01,0x95,0x04,0x81,0x02,\n'
+    '    0x75,0x04,0x95,0x01,0x81,0x03,0xc0\n'
+    '};'
+)
+if '0x05,0x0c,0x09,0x01,0xa1,0x01,' not in _hid_txt:
+    import re
+    _hid_pat = re.compile(r'static\s+const\s+unsigned\s+char\s+descriptor\[\]\s*=\s*\{[^}]*\};', re.S)
+    require(_hid_pat.search(_hid_txt), f'HID descriptor[] not found in {_hid_src}')
+    _hid_src.write_text(_hid_pat.sub(_hid_new_desc, _hid_txt, count=1))
+    print('Patched software-keyboard HID descriptor in', _hid_src)
+
 hid = subprocess.run(['python3', ROOT / 'scripts/build-sheng-hid-input.py'],
                      capture_output=True, text=True)
 print(hid.stdout, end='')
