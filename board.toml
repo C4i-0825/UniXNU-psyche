@@ -238,7 +238,6 @@ panic_screen = false
 # entry_probe_reset_in = "_arm_init"
 # entry_probe_reset_delay = 10
 kernel_args = [
-  "-v",
   "serial=3",
   "debug=0x14e",
   "kt_fixed_zones=120",
@@ -426,12 +425,8 @@ kernel_args = [
   # prepare_scanout() is not callerless either: LegacyDisplayProbe.cpp:138 hands the panel over
   # through native_legacy_prepare_scanout(), so display.bound does reach 0 and the page yields
   # to the renderer instead of overwriting it.
-  "boot-progress=2",
-  # boot-diag-resume=<seconds> lets the diagnostic page take the panel back that long after
-  # scanout stops. Measured 2026-10-27 on boot-usb33: SpringBoard reached the lock screen, but
-  # this page took the panel back every time the renderer paused for ten seconds, so the desktop
-  # appeared and vanished in alternation. The console carries the diagnostics now, so the page
-  # no longer has to hold the panel: 0 leaves it to the renderer for good.
+  # On-screen boot diagnostics disabled for clean normal iOS display; USB COM5 (qcom-usb-debug=1) remains active.
+  # "boot-progress=2",
   "boot-diag-resume=0",
   # Labels the diagnostic page and the live banner ("[mun-b1] ..."), so a photograph
   # names the image it came from. Change it with each tested build.
