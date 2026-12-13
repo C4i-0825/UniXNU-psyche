@@ -277,13 +277,17 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           # 1) Add GPU bilinear scaling (scale_bgra from xVanTuring/AdrenoMetal@pipa) to GpuScanoutPresenter.h
-          # so offline-legacy-logical=1 (1125x2436) scales onto 1080x2400 on the Adreno 650 GPU at 60 FPS.
+          # (pinned UniXNU/AdrenoMetal @ 454ff2ce) so offline-legacy-logical=1 (1125x2436) scales onto 1080x2400 on GPU.
           p = Path('drivers/AdrenoMetal/GpuScanoutPresenter.h')
           txt = p.read_text()
           if 'ScaleKernelAir.h' not in txt:
-              inc_anchor = '#include "../GopFramebuffer/NativeHalfCodes.h"\n'
-              assert inc_anchor in txt, 'NativeHalfCodes include not found'
-              txt = txt.replace(inc_anchor, inc_anchor + '#include "ScaleKernelAir.h"\n', 1)
+              inc_anchor = '#include <string.h>\n'
+              inc_add = (
+                  '#include "ScaleKernelAir.h"\n'
+                  'extern "C" id native_bridge_metal_library_with_air(const void *bytes, size_t length) __attribute__((weak_import));\n'
+              )
+              assert inc_anchor in txt, 'string.h include not found'
+              txt = txt.replace(inc_anchor, inc_anchor + inc_add, 1)
 
               bounds_old = (
                   '        if (!frame.base || ((uintptr_t)frame.base & (page - 1)) || !frame.bytes || (frame.bytes & (page - 1)) ||\n'
@@ -299,7 +303,10 @@ jobs:
               assert bounds_old in txt, 'present() bounds check not found'
               txt = txt.replace(bounds_old, bounds_new, 1)
 
-              src_anchor = '        id<MTLBuffer> source = sourceFor(frame);\n        if (!source) return kNoResource;\n'
+              src_anchor = (
+                  '        id<MTLBuffer> source = [device_ newBufferWithBytesNoCopy:(void *)frame.base length:frame.bytes options:MTLResourceStorageModeShared deallocator:nil];\n'
+                  '        if (!source) return kNoResource;\n'
+              )
               scale_block = (
                   '        if (scaled) {\n'
                   '            if (!scalerPipeline()) return kBadFrame;\n'
@@ -330,10 +337,10 @@ jobs:
                   '            return commands.status == MTLCommandBufferStatusCompleted ? kOk : kGpuFailed;\n'
                   '        }\n'
               )
-              assert src_anchor in txt, 'sourceFor(frame) anchor not found'
+              assert src_anchor in txt, 'source buffer anchor not found'
               txt = txt.replace(src_anchor, src_anchor + scale_block, 1)
 
-              member_old = '    id<MTLComputePipelineState> convert_ = nil, opaque_ = nil;\n    bool convertFailed_ = false, opaqueFailed_ = false;\n'
+              member_old = '    id<MTLBuffer> target_;\n'
               member_new = (
                   '    bool scalerPipeline() {\n'
                   '        if (scaler_ || scalerFailed_) return scaler_ != nil;\n'
@@ -349,8 +356,9 @@ jobs:
                   '        }\n'
                   '        return scaler_ != nil;\n'
                   '    }\n'
-                  '    id<MTLComputePipelineState> convert_ = nil, opaque_ = nil, scaler_ = nil;\n'
-                  '    bool convertFailed_ = false, opaqueFailed_ = false, scalerFailed_ = false;\n'
+                  '    id<MTLBuffer> target_;\n'
+                  '    id<MTLComputePipelineState> scaler_ = nil;\n'
+                  '    bool scalerFailed_ = false;\n'
                   '    id<MTLBuffer> scaled_ = nil;\n'
               )
               assert member_old in txt, 'Presenter member anchor not found'
@@ -361,11 +369,20 @@ jobs:
           # 2) Skip 1:1 row verify() in GpuScanoutClient.h when frame is scaled
           c = Path('drivers/AdrenoMetal/GpuScanoutClient.h')
           ct = c.read_text()
-          v_old = 'if (r == gpupresent::kOk && swap.format == NGP_BGRX8888 && stats_->verified < 4) verify(swap);'
-          v_new = 'if (r == gpupresent::kOk && swap.format == NGP_BGRX8888 && swap.width == scanout_.width && swap.height == scanout_.height && stats_->verified < 4) verify(swap);'
-          if v_old in ct:
-              c.write_text(ct.replace(v_old, v_new, 1))
-              print('Patched GpuScanoutClient.h verify() guard for scaled frames')
+          v_old = 'if (r == gpupresent::kOk && stats_->verified < 4) verify(swap);'
+          v_new = 'if (r == gpupresent::kOk && swap.width == scanout_.width && swap.height == scanout_.height && stats_->verified < 4) verify(swap);'
+          assert v_old in ct, 'verify() anchor not found in GpuScanoutClient.h'
+          c.write_text(ct.replace(v_old, v_new, 1))
+          print('Patched GpuScanoutClient.h verify() guard for scaled frames')
+
+          # 3) Disable UBWC on Adreno 650 (sysmem,nocb,noubwc) to prevent A650 tile/block corruption
+          m = Path('drivers/AdrenoMetal/NativeAdrenoMetalPlugin.mm')
+          mt = m.read_text()
+          t_old = 'setenv("TU_DEBUG", "sysmem,nocb", 0);'
+          t_new = 'setenv("TU_DEBUG", "sysmem,nocb,noubwc", 0);'
+          assert t_old in mt, 'TU_DEBUG anchor not found in NativeAdrenoMetalPlugin.mm'
+          m.write_text(mt.replace(t_old, t_new, 1))
+          print('Patched NativeAdrenoMetalPlugin.mm TU_DEBUG=sysmem,nocb,noubwc')
           PY
           python3 scripts/build-adreno-metal-plugin.py 2>&1 | tee "$RUNNER_TEMP/metal-plugin.log"
           python3 scripts/make-owner-trust-bundle.py 2>&1 | tee "$RUNNER_TEMP/owner-trust.log"
