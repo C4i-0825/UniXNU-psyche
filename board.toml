@@ -511,6 +511,9 @@ kernel_args = [
   # shared-Data allow-list path only when this argument is present. Nothing in this kernel
   # parses it (no occurrence of the string in kernel.macho); userspace reads it from
   # kern.bootargs. probe-keybag-bypass.py qualifies the same argument offline.
+  # Persistent Data on UFS: stores the 3 GiB Data volume in the free tail of sda37 (darwin)
+  # below the 1 GiB log reserve and clear of OS+SystemOS (~8.74 GiB), never touching Android sda36.
+  "sheng-data-persist=2",
   "-apfs_shared_datavolume",
   # The timed reset and the reset probe both live inside the persistent-log writer thread, and
   # that thread only starts when sheng-log=1. With sheng-autoreset alone nothing watches the
