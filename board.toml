@@ -242,41 +242,7 @@ kernel_args = [
   "serial=3",
   "debug=0x14e",
   "kt_fixed_zones=120",
-  "armcpu-diagnostics=1",
-  # Secondary CPUs. Without these the kernel runs uniprocessor: ArmCpu.cpp only issues a PSCI
-  # CPU_ON when sheng-smp is non-zero, and the panel has been reporting
-  # "SMP req=0 run=0 cond=0 boot=0" on every boot so far, so all 146 processes of the startup
-  # queue on one core. The reference board (UniXNU-sheng/board.toml) passes both of these and
-  # boots with eight cores. armcpu-spi-ipi routes inter-processor interrupts through the GIC's
-  # SPI, which is what that board needs; it is added here with sheng-smp together because they
-  # were qualified as a pair, and armcpu-diagnostics stays on so the SMP step counters report
-  # each stage of the bring-up on the panel and the console.
-  # Secondary cores, per the reference board's own arguments (UniXNU-sheng/board.toml).
-  # Re-enabled 2026-10-28: the only earlier attempt (boot-usb47) stalled, which was first
-  # misread as a KPP panic and then traced to the second RPMh vote blocking 83 s in
-  # IODelay -- a stall the spin fix in PsycheRpmhPort has since removed. ArmCpu is already
-  # a selected component and sheng-smp is its documented boot argument, so no porting is
-  # involved. armcpu-diagnostics stays on so the SMP step counters report on the panel.
-  # On 2026-10-28 two independent runs froze at the same point: boot-usb47 (SMP plus the
-  # RPMh/touch path) and boot-usb63 (SMP plus CPU frequency and the touch health check) both
-  # stopped the log immediately after the touch rail's second RPMh vote. boot-usb48 through
-  # boot-usb62 booted with the same touch and RPMh code and SMP off, so SMP is the remaining
-  # variable.
-  #
-  # Off again for boot-usb68: the touch gate is a behaviour change and the SMP trace is an
-  # observation, and shipping both at once makes an abnormal boot impossible to attribute.
-  # The next SMP run also adds armcpu-self-ipi=1. ArmCpu.cpp:34 records that an SGI does not
-  # reach this board's cores and IPIs are software-pended SPIs, and XNU only enables a core's
-  # IPI after that core has taken one, so each core signals itself in initCPU; that code is
-  # already in the pinned ArmCpu and the reference board passes the argument for it.
-  # boot-usb75: the one variable is SMP itself. The touch path is now known good (boot-usb74:
-  # contacts 4, hid 2012), so it stays on; the earlier freezes were traced to the RPMh vote
-  # stalling 83 s in IODelay, which PsycheRpmhPort no longer does. armcpu-self-ipi is added
-  # because ArmCpu records that an SGI does not reach these cores and IPIs are software-pended
-  # SPIs, and XNU only enables a core's IPI after that core has taken one, so each core has to
-  # signal itself. It is a component argument, not one of the documented boot arguments, and is
-  # recorded as such in porting.toml.
-  # Enable 8-core SMP (4x A55 + 4x A77) now that single-core iOS desktop is verified on psyche.
+  # Enable 8-core SMP (4x A55 + 4x A77) with xVanTuring/ArmCpu@pipa E/P Edge scheduler.
   "sheng-smp=1",
   "armcpu-spi-ipi=1",
   "armcpu-self-ipi=1",
@@ -391,7 +357,10 @@ kernel_args = [
   "offline-legacy-pm=1",
   "offline-legacy-register=1",
   "offline-legacy-gop=1",
-  # Native 1080x2400 mode (offline-legacy-logical disabled) so sheng-fb-gpu=1 GPU scanout handoff is active.
+  # Presents 1080x2400 as iPhone X 1125x2436 (375x812 pt @ 3x) to eliminate the red status bar warning,
+  # paired with sheng-fb-diff=1 differential scanout copy on the 8-core A77 cluster.
+  "offline-legacy-logical=1",
+  "sheng-fb-diff=1",
   "offline-legacy-phase=4",
   "offline-legacy-validate=1",
   "offline-legacy-transfer=1",
@@ -512,11 +481,11 @@ kernel_args = [
   # SMMU leaves CBNDX 0xff in the type (pipa measured 0x000203ff on the same part); the pipa
   # branch of ArmSmmu4K, which kits/ArmSmmu4K now points at, checks only the type. The row to
   # read is "GMUCTX ..." on the console, then "GPUROW13/14".
-  # Adreno 650 full Metal GPU acceleration (mode 12: GMU + GX 670 MHz + masked SMMU + SQE + ZAP + IRQ SPI 300 + AGXAccelerator + Turnip/AdrenoMetal).
+  # Adreno 650 full Metal GPU acceleration (mode 12: sysmem,nocb avoids GMEM tile corruption; 384 MiB BO pool).
   "pipa-gpu=12",
-  "pipa-gpu-pool=256",
+  "pipa-gpu-pool=384",
+  "pipa-turnip-debug=sysmem,nocb",
   "sheng-gpu-addon=1",
-  "sheng-fb-gpu=1",
   # "pcie=9",  # off for the first image: only the read-only step was measured on alioth
   # "pcie_skip=32",
   # Starts the HID publisher itself. The publisher is an IOHIDDevice compiled into this kernel,
@@ -525,10 +494,6 @@ kernel_args = [
   # guide names. Without this argument the object is linked but never started, which is what
   # every image up to boot-usb73 did: contacts arrived and no report was ever published.
   "offline-hid-input=1",
-  # Screenshot registration. Proven harmless on boot-usb87: the home screen appeared at ~88 s
-  # with it enabled, and no capture had even been requested. Kept on so the frame buffer can be
-  # read back over the control socket once the USB link is stable.
-  "offline-screenshot=1",
   # The AppleKeyStore stand-in and its key-event path. Without a keybag the post-restart lock
   # screen asks for a passcode nothing can satisfy; this pair makes the owned AppleKeyStore
   # answer "no passcode, nothing locked". Add sheng-aks-sls=3 only if the prompt survives.
