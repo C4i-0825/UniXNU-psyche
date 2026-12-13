@@ -243,9 +243,49 @@ patch_backend(
 	 r'''        if(directOn && !gpuBypass && !latchRequest) {'''],
 	lambda old: old.replace(' && !latchRequest)', ' && !latchRequest && !gLegacyLogicalW)'))
 patch_backend(
+	r'''static inline bool nativeBgra(uint32_t format,uint32_t planes) {
+    return (format==0x42475241 && !planes) || (format==0x26424741 && planes<=1);
+}''',
+	r'''static inline bool nativeHalf(uint32_t format,uint32_t planes) {
+    return format==0x52476841 && !planes;
+}
+static inline bool nativeBgra(uint32_t format,uint32_t planes) {
+    return (format==0x42475241 && !planes) || (format==0x26424741 && planes<=1) || nativeHalf(format,planes);
+}
+static inline uint8_t halfToU8(uint16_t h) {
+    if ((h & 0x8000u) != 0) return 0;
+    const uint32_t exp = (h >> 10) & 0x1fu;
+    const uint32_t mant = h & 0x3ffu;
+    if (exp == 0) return 0;
+    if (exp >= 15) return 255;
+    const uint32_t shift = 15 - exp;
+    uint32_t v = ((0x400u | mant) * 255u) >> (10 + shift);
+    return (uint8_t)(v > 255u ? 255u : v);
+}
+static bool convertHalfRowsLocal(volatile void *dst,uint64_t dstLength,uint64_t dstStride,
+                                 const void *src,uint64_t srcLength,uint64_t srcStride,
+                                 uint32_t width,uint32_t height) {
+    if (!width || !height || dstStride < (uint64_t)width * 4 || srcStride < (uint64_t)width * 8) return false;
+    if (dstStride * (height - 1) + (uint64_t)width * 4 > dstLength) return false;
+    if (srcStride * (height - 1) + (uint64_t)width * 8 > srcLength) return false;
+    for (uint32_t y = 0; y < height; ++y) {
+        const uint64_t *in = reinterpret_cast<const uint64_t *>(static_cast<const uint8_t *>(src) + srcStride * y);
+        volatile uint32_t *out = reinterpret_cast<volatile uint32_t *>(static_cast<volatile uint8_t *>(dst) + dstStride * y);
+        for (uint32_t x = 0; x < width; ++x) {
+            const uint64_t p = in[x];
+            const uint32_t r = halfToU8((uint16_t)(p & 0xffffu));
+            const uint32_t g = halfToU8((uint16_t)((p >> 16) & 0xffffu));
+            const uint32_t b = halfToU8((uint16_t)((p >> 32) & 0xffffu));
+            out[x] = 0xff000000u | (r << 16) | (g << 8) | b;
+        }
+    }
+    return true;
+}''')
+
+patch_backend(
 	[r'''        if(!gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,width,height,half?halfOfferFormat():NGP_BGRX8888)) {''',
 	 r'''        if(!gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,width,height)) {'''],
-	lambda old: old.replace('if(!gpuBypass && ', 'if(!gpuBypass && !gLegacyLogicalW && '))
+	lambda old: old.replace('if(!gpuBypass && ', 'if(!gpuBypass && !gLegacyLogicalW && !nativeHalf(native_legacy_surface_format(surface),native_legacy_surface_planes(surface)) && '))
 
 patch_backend(
 	[r'''        IOMemoryMap *source=memory->map(kIOMapAnywhere|kIOMapReadOnly|kIOMapCopybackCache);
@@ -285,9 +325,15 @@ patch_backend(
 	r'''            if(!native_legacy_copy_pixels(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),
                 bootMapping->getLength(),video.v_rowBytes,reinterpret_cast<const void *>(source->getVirtualAddress()),
                 source->getLength(),sourceStride,width,height)) {''',
-	r'''            if(!native_legacy_copy_pixels(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),
-                bootMapping->getLength(),video.v_rowBytes,reinterpret_cast<const void *>(source->getVirtualAddress()+sourceOffset),
-                source->getLength()-sourceOffset,sourceStride,panelW,panelH)) {''')
+	r'''            const bool isHalf=nativeHalf(native_legacy_surface_format(surface),native_legacy_surface_planes(surface));
+            const bool copied=isHalf
+                ? convertHalfRowsLocal(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),
+                    bootMapping->getLength(),video.v_rowBytes,reinterpret_cast<const void *>(source->getVirtualAddress()+sourceOffset),
+                    source->getLength()-sourceOffset,sourceStride,panelW,panelH)
+                : native_legacy_copy_pixels(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),
+                    bootMapping->getLength(),video.v_rowBytes,reinterpret_cast<const void *>(source->getVirtualAddress()+sourceOffset),
+                    source->getLength()-sourceOffset,sourceStride,panelW,panelH);
+            if(!copied) {''')
 
 backend.write_text(backend_text)
 backend_patched_sha = sha(backend)

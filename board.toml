@@ -391,12 +391,7 @@ kernel_args = [
   "offline-legacy-pm=1",
   "offline-legacy-register=1",
   "offline-legacy-gop=1",
-  # Presents the 1080x2400 panel as the iPhone X mode the identity declares (1125x2436,
-  # 375x812 pt at 3x) and copies the centered panel rectangle; see the patch at the top of
-  # scripts/build-gop-legacy-display.py. 1080x2400 at scale 3 is 360x800 pt, which no
-  # iPhone has, and UIKit answers that with the red "No status bar visual provider for
-  # screen" bar. The touch core adds the same (+22, +18) offset from this argument.
-  "offline-legacy-logical=1",
+  # Native 1080x2400 mode (offline-legacy-logical disabled) so sheng-fb-gpu=1 GPU scanout handoff is active.
   "offline-legacy-phase=4",
   "offline-legacy-validate=1",
   "offline-legacy-transfer=1",

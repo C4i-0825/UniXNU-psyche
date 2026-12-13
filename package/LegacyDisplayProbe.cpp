@@ -335,6 +335,22 @@ void native_legacy_swap_validation_observed(bool accepted, unsigned reason, cons
 	} else {
 		native_legacy_swap_rejected_count = native_legacy_swap_rejected_count + 1;
 		recordRejectedSwap(reason, request, surface);
+		if (native_legacy_swap_rejected_count <= 3 && &qcom_usb_debug_write) {
+			char msg[240];
+			int n = snprintf(msg, sizeof(msg),
+				"SWAPREJ #%u r=%u st=%x,%x,%x opt=%x,%x,%x sz=%u,%u r0=%u,%u,%u,%u r1=%u,%u,%u,%u surf=%llu,%llu,%08x,%llu,%llu,%llu,%llu\n",
+				native_legacy_swap_rejected_count, reason,
+				native_legacy_rej_state[0], native_legacy_rej_state[1], native_legacy_rej_state[2],
+				native_legacy_rej_options[0], native_legacy_rej_options[1], native_legacy_rej_options[2],
+				native_legacy_rej_size[0], native_legacy_rej_size[1],
+				native_legacy_rej_rects[0][0], native_legacy_rej_rects[0][1], native_legacy_rej_rects[0][2], native_legacy_rej_rects[0][3],
+				native_legacy_rej_rects[1][0], native_legacy_rej_rects[1][1], native_legacy_rej_rects[1][2], native_legacy_rej_rects[1][3],
+				(unsigned long long)native_legacy_rej_surface[0], (unsigned long long)native_legacy_rej_surface[1],
+				(unsigned)native_legacy_rej_surface[2], (unsigned long long)native_legacy_rej_surface[3],
+				(unsigned long long)native_legacy_rej_surface[4], (unsigned long long)native_legacy_rej_surface[5],
+				(unsigned long long)native_legacy_rej_surface[6]);
+			if (n > 0) qcom_usb_debug_write(msg, (size_t)n);
+		}
 	}
 	native_legacy_swap_validation_calls = native_legacy_swap_validation_calls + 1;
 	native_legacy_swap_validation_result = accepted;
