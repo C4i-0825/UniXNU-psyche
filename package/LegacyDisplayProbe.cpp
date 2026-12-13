@@ -928,6 +928,13 @@ void native_legacy_display_late_probe(void) {
 	extern int native_hid_input_probe(void);
 	native_hid_input_probe();
 
+	// Physical buttons (PM8150 PON Power/Vol- + GPIO6 Vol+ over SPMI observer, pipa-buttons=1)
+	// and real battery percentage/charging (PM8150B gen4 fuel-gauge + SMB5, pipa-battery=2 read-only).
+	extern void native_buttons_probe(void);
+	native_buttons_probe();
+	extern void native_battery_probe(void);
+	native_battery_probe();
+
 	// The A650 probe, at the point the reference board calls it. Opt-in through pipa-gpu=<mode>.
 	// Weak: the Adreno650 archive is a later bring-up stage and is not part of the first
 	// bootable image, so an image built without it links and boots the display path unchanged.

@@ -564,6 +564,42 @@ hid_probe_command = [str(packages[0].parent / 'HidInputProbe.cpp') if x == str(p
                      else str(hid_probe_obj) if x == str(probe_obj) else x for x in command]
 run(hid_probe_command, cwd=record['directory'])
 
+# Physical buttons (PM8150 PON Power/Vol- + GPIO6 Vol+ over SPMI observer, pipa-buttons=1).
+buttons_source = packages[0].parent / 'Buttons.c'
+buttons_obj = OUT / 'Buttons.o'
+c_record_path = ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/pexpert/DEVELOPMENT/pe_kprintf.o.json'
+require(c_record_path.is_file(), f'Missing C compile record {c_record_path}')
+c_record = json.loads(c_record_path.read_text())
+buttons_cmd, c_args, ci = [], c_record['arguments'], 0
+while ci < len(c_args):
+	val = c_args[ci]
+	if val == c_record['file']:
+		buttons_cmd.append(str(buttons_source))
+	elif val == '-o':
+		buttons_cmd += ['-o', str(buttons_obj)]
+		ci += 1
+	elif val == '-Xclang' and ci + 1 < len(c_args) and c_args[ci + 1].startswith('-W'):
+		ci += 1
+	elif not val.startswith(('-W', '-DXNU_BOOT_PROGRESS=')):
+		buttons_cmd.append(val)
+	ci += 1
+buttons_cmd += ['-mgeneral-regs-only', '-Wall', '-Wextra', '-Werror', '-Wno-unknown-warning-option',
+                '-Wno-unused-parameter', '-I', str(packages[0].parent)]
+run(buttons_cmd, cwd=c_record['directory'])
+
+# Real battery fuel-gauge & charger (PM8150B gen4 FG + SMB5, IOPMPowerSource, pipa-battery=2).
+battery_source = packages[0].parent / 'NativeBattery.cpp'
+battery_obj = OUT / 'NativeBattery.o'
+battery_late = OUT / 'NativeBattery.late.o'
+battery_command = [str(battery_source) if x == str(probe_source)
+                   else str(battery_obj) if x == str(probe_obj) else x for x in command] + ['-I', str(packages[0].parent)]
+run(battery_command, cwd=record['directory'])
+run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',
+     '--globalize-symbol=__GLOBAL__sub_I_NativeBattery.cpp', battery_obj, battery_late])
+require(code(battery_obj.read_bytes(), macho(battery_obj.read_bytes())) ==
+        code(battery_late.read_bytes(), macho(battery_late.read_bytes())),
+        'Owned battery instructions unchanged by late init staging')
+
 # The AppleKeyStore stand-in. AppleKeyStoreState is a selected component in board.toml, but a
 # static archive is only pulled in when something references it: the component provides an
 # IOService class plus two board callbacks, and the linker has no reason to take it. Without
@@ -667,7 +703,7 @@ require(hid.returncode == 0, 'build-sheng-hid-input.py failed: ' + (hid.stderr o
 
 archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
-run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', probe_obj, hid_probe_obj, cpufreq_obj,
+run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', probe_obj, hid_probe_obj, buttons_obj, battery_late, cpufreq_obj,
      presenter_late, hid_dir / 'NativeHidInput.late.o', hid_dir / 'hid-original-bindings.o',
      keystore_probe_obj, keystore_late])
 
