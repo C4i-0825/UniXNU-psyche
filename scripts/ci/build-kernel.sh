@@ -45,9 +45,10 @@ cp "$OUT/kernel/kernel.json"  "$OUT/tree/build/xnu-prelink/native-owner-ufs-cpu-
 ./unixnu defconfig psyche_defconfig -D "$DEVICE"
 ./unixnu tree -D "$DEVICE"
 
-# Expose Adreno740 & AdrenoMetal in the generated tree for build-adreno740-accelerator.py
-ln -sfn "$UNIXNU/drivers/Adreno740" "$OUT/tree/drivers/Adreno740"
+# Expose Adreno650 (as Adreno740, matching 7-arg native_adreno_new_user_client) & AdrenoMetal for build-adreno740-accelerator.py
+ln -sfn "$DEVICE/drivers/Adreno650" "$OUT/tree/drivers/Adreno740"
 ln -sfn "$UNIXNU/drivers/AdrenoMetal" "$OUT/tree/drivers/AdrenoMetal"
+ln -sfn "$UNIXNU/drivers/AdrenoMetal" "$OUT/tree/drivers/NativeMetal"
 
 python3 - <<'PY'
 from pathlib import Path

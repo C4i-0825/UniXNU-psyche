@@ -84,7 +84,8 @@ defined = {f.split()[0] for f in nm if len(f.split()) > 1 and f.split()[1] in 'T
 undefined = {f.split()[0] for f in nm if len(f.split()) > 1 and f.split()[1] == 'U'}
 missing = sorted(s for s in undefined - defined
                  if re.search(r'NativeAdreno|native_adreno|ArmSmmu4K|AdrenoPM4|AdrenoHfi|AdrenoFirmware|A650Gmu|Sheng', s)
-                 and not s.startswith('_native_adreno_accelerator_'))
+                 and not s.startswith('_native_adreno_accelerator_')
+                 and s != '__GLOBAL__sub_I_NativeAdrenoAccelerator.cpp')
 if missing:
     sys.exit('NativeAdreno symbols used but not built here: ' + ', '.join(missing))
 required = ('_NativeAdrenoGpuContextBringup', '_NativeAdrenoGpuContextBuffers', '_NativeAdrenoGpuContextVm', '_native_adreno_publish',
