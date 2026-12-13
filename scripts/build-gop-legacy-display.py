@@ -294,7 +294,7 @@ static bool convertHalfRowsLocal(volatile void *dst,uint64_t dstLength,uint64_t 
 patch_backend(
 	[r'''        if(!gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,width,height,half?halfOfferFormat():NGP_BGRX8888)) {''',
 	 r'''        if(!gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,width,height)) {'''],
-	lambda old: old.replace('if(!gpuBypass && ', 'if(!gpuBypass && !gLegacyLogicalW && !nativeHalf(native_legacy_surface_format(surface),native_legacy_surface_planes(surface)) && '))
+	lambda old: old.replace('if(!gpuBypass && ', 'if(!gpuBypass && !nativeHalf(native_legacy_surface_format(surface),native_legacy_surface_planes(surface)) && '))
 
 patch_backend(
 	[r'''        IOMemoryMap *source=memory->map(kIOMapAnywhere|kIOMapReadOnly|kIOMapCopybackCache);

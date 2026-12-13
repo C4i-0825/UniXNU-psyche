@@ -272,6 +272,101 @@ jobs:
               print('Patched check-turnip-darwin-host.py to stop after building plugin_smoke')
           PY
           ln -sfn GopFramebuffer drivers/NativeMobileDisplay
+          curl -fsSL https://raw.githubusercontent.com/xVanTuring/AdrenoMetal/pipa/ScaleKernelAir.h \
+            -o drivers/AdrenoMetal/ScaleKernelAir.h
+          python3 - <<'PY'
+          from pathlib import Path
+          # 1) Add GPU bilinear scaling (scale_bgra from xVanTuring/AdrenoMetal@pipa) to GpuScanoutPresenter.h
+          # so offline-legacy-logical=1 (1125x2436) scales onto 1080x2400 on the Adreno 650 GPU at 60 FPS.
+          p = Path('drivers/AdrenoMetal/GpuScanoutPresenter.h')
+          txt = p.read_text()
+          if 'ScaleKernelAir.h' not in txt:
+              inc_anchor = '#include "../GopFramebuffer/NativeHalfCodes.h"\n'
+              assert inc_anchor in txt, 'NativeHalfCodes include not found'
+              txt = txt.replace(inc_anchor, inc_anchor + '#include "ScaleKernelAir.h"\n', 1)
+
+              bounds_old = (
+                  '        if (!frame.base || ((uintptr_t)frame.base & (page - 1)) || !frame.bytes || (frame.bytes & (page - 1)) ||\n'
+                  '            frame.width != scanout_.width || frame.height != scanout_.height || frame.stride < row ||\n'
+                  '            (size_t)frame.height > frame.bytes / frame.stride || frame.stride * (frame.height - 1) + row > frame.bytes) return kBadFrame;\n'
+              )
+              bounds_new = (
+                  '        const bool scaled = frame.width != scanout_.width || frame.height != scanout_.height;\n'
+                  '        if (!frame.base || ((uintptr_t)frame.base & (page - 1)) || !frame.bytes || (frame.bytes & (page - 1)) ||\n'
+                  '            !frame.width || !frame.height || (scaled && ((frame.stride & 3) || (scanout_.stride & 3))) || frame.stride < row ||\n'
+                  '            (size_t)frame.height > frame.bytes / frame.stride || frame.stride * (frame.height - 1) + row > frame.bytes) return kBadFrame;\n'
+              )
+              assert bounds_old in txt, 'present() bounds check not found'
+              txt = txt.replace(bounds_old, bounds_new, 1)
+
+              src_anchor = '        id<MTLBuffer> source = sourceFor(frame);\n        if (!source) return kNoResource;\n'
+              scale_block = (
+                  '        if (scaled) {\n'
+                  '            if (!scalerPipeline()) return kBadFrame;\n'
+                  '            id<MTLCommandBuffer> commands = [queue_ commandBuffer];\n'
+                  '            id<MTLComputeCommandEncoder> compute = commands ? [commands computeCommandEncoder] : nil;\n'
+                  '            if (!compute) return kNoResource;\n'
+                  '            const uint32_t params[8] = {\n'
+                  '                frame.width, frame.height, (uint32_t)(frame.stride / 4),\n'
+                  '                scanout_.width, scanout_.height, (uint32_t)(scanout_.stride / 4),\n'
+                  '                (uint32_t)(((uint64_t)frame.width << 16) / scanout_.width),\n'
+                  '                (uint32_t)(((uint64_t)frame.height << 16) / scanout_.height)\n'
+                  '            };\n'
+                  '            const NSUInteger side = scaler_.maxTotalThreadsPerThreadgroup >= 256 ? 16 : 8;\n'
+                  '            [compute setComputePipelineState:scaler_];\n'
+                  '            [compute setBuffer:source offset:0 atIndex:0];\n'
+                  '            [compute setBuffer:scaled_ offset:0 atIndex:1];\n'
+                  '            [compute setBytes:params length:sizeof params atIndex:2];\n'
+                  '            [compute dispatchThreadgroups:MTLSizeMake((scanout_.width + side - 1) / side, (scanout_.height + side - 1) / side, 1)\n'
+                  '                    threadsPerThreadgroup:MTLSizeMake(side, side, 1)];\n'
+                  '            [compute endEncoding];\n'
+                  '            id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];\n'
+                  '            if (!blit) return kNoResource;\n'
+                  '            [blit copyFromBuffer:scaled_ sourceOffset:0 toBuffer:target_ destinationOffset:0\n'
+                  '                            size:scanout_.stride * (scanout_.height - 1) + (size_t)scanout_.width * 4];\n'
+                  '            [blit endEncoding];\n'
+                  '            [commands commit];\n'
+                  '            [commands waitUntilCompleted];\n'
+                  '            return commands.status == MTLCommandBufferStatusCompleted ? kOk : kGpuFailed;\n'
+                  '        }\n'
+              )
+              assert src_anchor in txt, 'sourceFor(frame) anchor not found'
+              txt = txt.replace(src_anchor, src_anchor + scale_block, 1)
+
+              member_old = '    id<MTLComputePipelineState> convert_ = nil, opaque_ = nil;\n    bool convertFailed_ = false, opaqueFailed_ = false;\n'
+              member_new = (
+                  '    bool scalerPipeline() {\n'
+                  '        if (scaler_ || scalerFailed_) return scaler_ != nil;\n'
+                  '        scalerFailed_ = true;\n'
+                  '        if (!native_bridge_metal_library_with_air) return false;\n'
+                  '        id<MTLLibrary> library = native_bridge_metal_library_with_air(kScaleKernelAir, kScaleKernelAirLength);\n'
+                  '        id<MTLFunction> function = library ? [library newFunctionWithName:@"scale_bgra"] : nil;\n'
+                  '        NSError *error = nil;\n'
+                  '        scaler_ = function ? [device_ newComputePipelineStateWithFunction:function error:&error] : nil;\n'
+                  '        if (scaler_) {\n'
+                  '            scaled_ = [device_ newBufferWithLength:scanout_.stride * scanout_.height options:MTLResourceStorageModePrivate];\n'
+                  '            if (!scaled_) scaler_ = nil;\n'
+                  '        }\n'
+                  '        return scaler_ != nil;\n'
+                  '    }\n'
+                  '    id<MTLComputePipelineState> convert_ = nil, opaque_ = nil, scaler_ = nil;\n'
+                  '    bool convertFailed_ = false, opaqueFailed_ = false, scalerFailed_ = false;\n'
+                  '    id<MTLBuffer> scaled_ = nil;\n'
+              )
+              assert member_old in txt, 'Presenter member anchor not found'
+              txt = txt.replace(member_old, member_new, 1)
+              p.write_text(txt)
+              print('Patched GpuScanoutPresenter.h with GPU scale_bgra')
+
+          # 2) Skip 1:1 row verify() in GpuScanoutClient.h when frame is scaled
+          c = Path('drivers/AdrenoMetal/GpuScanoutClient.h')
+          ct = c.read_text()
+          v_old = 'if (r == gpupresent::kOk && swap.format == NGP_BGRX8888 && stats_->verified < 4) verify(swap);'
+          v_new = 'if (r == gpupresent::kOk && swap.format == NGP_BGRX8888 && swap.width == scanout_.width && swap.height == scanout_.height && stats_->verified < 4) verify(swap);'
+          if v_old in ct:
+              c.write_text(ct.replace(v_old, v_new, 1))
+              print('Patched GpuScanoutClient.h verify() guard for scaled frames')
+          PY
           python3 scripts/build-adreno-metal-plugin.py 2>&1 | tee "$RUNNER_TEMP/metal-plugin.log"
           python3 scripts/make-owner-trust-bundle.py 2>&1 | tee "$RUNNER_TEMP/owner-trust.log"
           python3 scripts/make-gpu-addon.py --publish --clients iconservicesagent,Preferences \

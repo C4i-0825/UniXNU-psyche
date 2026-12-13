@@ -479,10 +479,16 @@ kernel_args = [
   # SMMU leaves CBNDX 0xff in the type (pipa measured 0x000203ff on the same part); the pipa
   # branch of ArmSmmu4K, which kits/ArmSmmu4K now points at, checks only the type. The row to
   # read is "GMUCTX ..." on the console, then "GPUROW13/14".
-  # Adreno 650 full Metal GPU acceleration (mode 12: sysmem,nocb avoids GMEM tile corruption; 256 MiB BO pool).
+  # Adreno 650 full Metal GPU acceleration (mode 12):
+  # - tu-cb=0 / tu-fbc=0 disable A740-only concurrent binning and fast border color on A650
+  # - tu-debug=nocb,noubwc eliminates A650 UBWC/CB tile glitches while keeping fast GMEM tiling
+  # - sheng-fb-gpu=1 enables GPU direct scanout (with scale_bgra 1125x2436 -> 1080x2400)
   "pipa-gpu=12",
   "pipa-gpu-pool=256",
-  "pipa-turnip-debug=sysmem,nocb",
+  "tu-cb=0",
+  "tu-fbc=0",
+  "tu-debug=nocb,noubwc",
+  "sheng-fb-gpu=1",
   "sheng-gpu-addon=1",
   # "pcie=9",  # off for the first image: only the read-only step was measured on alioth
   # "pcie_skip=32",
