@@ -252,6 +252,15 @@ patch_backend(
 static inline bool nativeBgra(uint32_t format,uint32_t planes) {
     return (format==0x42475241 && !planes) || (format==0x26424741 && planes<=1) || nativeHalf(format,planes);
 }
+static inline uint64_t nativeSurfaceRowBytes(OSObject *surface) {
+    uint64_t s = native_legacy_surface_stride(surface);
+    const uint64_t w = native_legacy_surface_width(surface);
+    /* For 1-plane '&BGA' (0x26424741) IOSurface, offset +104 holds aligned pixel stride (e.g. 1088 for 1080w -> 4352 bytes). */
+    if (native_legacy_surface_format(surface) == 0x26424741 && native_legacy_surface_planes(surface) == 1 && s >= w && s < w * 4) {
+        s *= 4;
+    }
+    return s;
+}
 static inline uint8_t halfToU8(uint16_t h) {
     if ((h & 0x8000u) != 0) return 0;
     const uint32_t exp = (h >> 10) & 0x1fu;
@@ -334,6 +343,13 @@ patch_backend(
                     bootMapping->getLength(),video.v_rowBytes,reinterpret_cast<const void *>(source->getVirtualAddress()+sourceOffset),
                     source->getLength()-sourceOffset,sourceStride,panelW,panelH);
             if(!copied) {''')
+
+patch_backend(
+	r'''        uint64_t sourceStride=native_legacy_surface_stride(surface);''',
+	r'''        uint64_t sourceStride=nativeSurfaceRowBytes(surface);''')
+patch_backend(
+	r'''                       native_legacy_surface_bounds(width,height,native_legacy_surface_stride(surface),''',
+	r'''                       native_legacy_surface_bounds(width,height,nativeSurfaceRowBytes(surface),''')
 
 backend.write_text(backend_text)
 backend_patched_sha = sha(backend)
