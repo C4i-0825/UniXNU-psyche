@@ -569,8 +569,8 @@ buttons_source = packages[0].parent / 'Buttons.c'
 buttons_obj = OUT / 'Buttons.o'
 c_record_path = ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/pexpert/DEVELOPMENT/pe_kprintf.o.json'
 require(c_record_path.is_file(), f'Missing C compile record {c_record_path}')
-c_record = json.loads(c_record_path.read_text())
-buttons_cmd, c_args, ci = [], c_record['arguments'], 0
+c_record = json.loads(c_record_path.read_text().strip().rstrip(','))
+buttons_cmd, c_suppressions, c_args, ci = [], [], c_record['arguments'], 0
 while ci < len(c_args):
 	val = c_args[ci]
 	if val == c_record['file']:
@@ -580,11 +580,14 @@ while ci < len(c_args):
 		ci += 1
 	elif val == '-Xclang' and ci + 1 < len(c_args) and c_args[ci + 1].startswith('-W'):
 		ci += 1
+	elif val.startswith('-Wno-'):
+		c_suppressions.append(val)
 	elif not val.startswith(('-W', '-DXNU_BOOT_PROGRESS=')):
 		buttons_cmd.append(val)
 	ci += 1
 buttons_cmd += ['-mgeneral-regs-only', '-Wall', '-Wextra', '-Werror', '-Wno-unknown-warning-option',
-                '-Wno-unused-parameter', '-I', str(packages[0].parent)]
+                '-Wno-unused-parameter', '-I', str(c_record['directory']), '-I', str(packages[0].parent)]
+buttons_cmd += c_suppressions
 run(buttons_cmd, cwd=c_record['directory'])
 
 # Real battery fuel-gauge & charger (PM8150B gen4 FG + SMB5, IOPMPowerSource, pipa-battery=2).
