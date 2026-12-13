@@ -21,7 +21,7 @@ shutil.copytree(src, dst, ignore=shutil.ignore_patterns('.git', 'drivers', 'uefi
 board = dst / 'board.toml'
 text = board.read_text()
 for entry in ('build-psyche-touch.py', 'component:ShengHidInput', 'build-gop-legacy-display.py',
-              'build-adreno650.py'):
+              'build-adreno650.py', 'build-adreno740-accelerator.py'):
     line = f'  "{entry}",\n'
     if line not in text:
         raise SystemExit(f'{entry} is not in board.toml')

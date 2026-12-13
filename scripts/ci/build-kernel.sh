@@ -45,6 +45,10 @@ cp "$OUT/kernel/kernel.json"  "$OUT/tree/build/xnu-prelink/native-owner-ufs-cpu-
 ./unixnu defconfig psyche_defconfig -D "$DEVICE"
 ./unixnu tree -D "$DEVICE"
 
+# Expose Adreno740 & AdrenoMetal in the generated tree for build-adreno740-accelerator.py
+ln -sfn "$UNIXNU/drivers/Adreno740" "$OUT/tree/drivers/Adreno740"
+ln -sfn "$UNIXNU/drivers/AdrenoMetal" "$OUT/tree/drivers/AdrenoMetal"
+
 python3 - <<'PY'
 from pathlib import Path
 audit = Path('scripts/audit-mobile-graphics-legacy.py')
