@@ -555,11 +555,6 @@ jobs:
               txt = txt.replace(anchor, inject + anchor, 1)
               p.write_text(txt)
               print('Patched', p)
-          uc = Path('device/drivers/Adreno650/NativeAdrenoUserClient.cpp')
-          uct = uc.read_text()
-          if 'native_adreno_wc_enabled=1' in uct:
-              uc.write_text(uct.replace('native_adreno_wc_enabled=1', 'native_adreno_wc_enabled=0', 1))
-              print('Patched', uc, '(native_adreno_wc_enabled=0 for SM8250 cache coherency)')
           PY
           ADRENO_METAL_DRIVER="$GITHUB_WORKSPACE/UniXNU/drivers/AdrenoMetal" \
           bash "$GITHUB_WORKSPACE/device/scripts/ci/build-kernel.sh" \
