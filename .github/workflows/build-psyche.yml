@@ -386,7 +386,7 @@ jobs:
           PY
           python3 scripts/build-adreno-metal-plugin.py 2>&1 | tee "$RUNNER_TEMP/metal-plugin.log"
           python3 scripts/make-owner-trust-bundle.py 2>&1 | tee "$RUNNER_TEMP/owner-trust.log"
-          python3 scripts/make-gpu-addon.py --publish --clients iconservicesagent,Preferences \
+          python3 scripts/make-gpu-addon.py --publish --clients "*" \
             build/adreno-metal-plugin/gpu-addon-clients.bin 2>&1 | tee "$RUNNER_TEMP/gpu-addon.log"
           ls -lh build/adreno-metal-plugin/owner-trust.bundle build/adreno-metal-plugin/gpu-addon-clients.bin
 
@@ -419,7 +419,7 @@ jobs:
             .cache/firmware/target-volumes/os-mount build/wallpaper-overlay \
             2>&1 | tee "$RUNNER_TEMP/wallpaper.log"
           rm -f build/adreno-metal-plugin/gpu-addon-clients.bin
-          python3 scripts/make-gpu-addon.py --publish --clients iconservicesagent,Preferences \
+          python3 scripts/make-gpu-addon.py --publish --clients "*" \
             --wallpaper build/wallpaper-overlay \
             build/adreno-metal-plugin/gpu-addon-clients.bin 2>&1 | tee "$RUNNER_TEMP/gpu-addon.log"
           ls -lh build/adreno-metal-plugin/gpu-addon-clients.bin
@@ -508,6 +508,11 @@ jobs:
                                 '(s2cr&0x300ffu)!=(s->bank&0xffu)')
               p.write_text(txt)
               print('Patched', p)
+          uc = Path('device/drivers/Adreno650/NativeAdrenoUserClient.cpp')
+          uct = uc.read_text()
+          if 'native_adreno_wc_enabled=1' in uct:
+              uc.write_text(uct.replace('native_adreno_wc_enabled=1', 'native_adreno_wc_enabled=0', 1))
+              print('Patched', uc, '(native_adreno_wc_enabled=0 for SM8250 cache coherency)')
           PY
 
       - name: Build kernel (two-pass)
@@ -550,6 +555,11 @@ jobs:
               txt = txt.replace(anchor, inject + anchor, 1)
               p.write_text(txt)
               print('Patched', p)
+          uc = Path('device/drivers/Adreno650/NativeAdrenoUserClient.cpp')
+          uct = uc.read_text()
+          if 'native_adreno_wc_enabled=1' in uct:
+              uc.write_text(uct.replace('native_adreno_wc_enabled=1', 'native_adreno_wc_enabled=0', 1))
+              print('Patched', uc, '(native_adreno_wc_enabled=0 for SM8250 cache coherency)')
           PY
           ADRENO_METAL_DRIVER="$GITHUB_WORKSPACE/UniXNU/drivers/AdrenoMetal" \
           bash "$GITHUB_WORKSPACE/device/scripts/ci/build-kernel.sh" \
