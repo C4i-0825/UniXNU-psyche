@@ -356,8 +356,8 @@ kernel_args = [
   "offline-legacy-pm=1",
   "offline-legacy-register=1",
   "offline-legacy-gop=1",
-  # Presents 1080x2400 as iPhone X 1125x2436 (375x812 pt @ 3x) to eliminate the red status bar warning.
-  "offline-legacy-logical=1",
+  # Native 1080x2400 1:1 GPU scanout under iPad7,1 (no red bar, no 1125x2436 scaling/cropping).
+  # "offline-legacy-logical=1",
   "offline-legacy-phase=4",
   "offline-legacy-validate=1",
   "offline-legacy-transfer=1",
@@ -511,9 +511,8 @@ kernel_args = [
   # shared-Data allow-list path only when this argument is present. Nothing in this kernel
   # parses it (no occurrence of the string in kernel.macho); userspace reads it from
   # kern.bootargs. probe-keybag-bypass.py qualifies the same argument offline.
-  # Persistent Data on UFS: stores the 3 GiB Data volume in the free tail of sda37 (darwin)
-  # below the 1 GiB log reserve and clear of OS+SystemOS (~8.74 GiB), never touching Android sda36.
-  "sheng-data-persist=2",
+  # Temporarily off for fresh iPad7,1 identity boot (avoids stale iPhone10,3 MobileGestalt/PosterBoard cache).
+  # "sheng-data-persist=2",
   "-apfs_shared_datavolume",
   # The timed reset and the reset probe both live inside the persistent-log writer thread, and
   # that thread only starts when sheng-log=1. With sheng-autoreset alone nothing watches the
@@ -578,20 +577,20 @@ root_match_volume_uuid = "04769D26-2CA0-4825-B443-E2E5F88300F2"
 # A list value needs the plural "strings" kind: typed_properties() calls value.encode() on the
 # singular "string" branch and a list has no encode().
 [adt.root.string]
-model = "iPhone10,3"
-target-type = "D22"
+model = "iPad7,1"
+target-type = "J120"
 
 [adt.chosen.u32]
-display-scale = 3
+display-scale = 2
 
 [adt.product.string]
-product-name = "iPhone X"
-product-description = "iPhone X"
-artwork-device-idiom = "phone"
+product-name = "iPad Pro"
+product-description = "iPad Pro"
+artwork-device-idiom = "pad"
 
 [adt.product.u32]
-artwork-device-subtype = 2436
-artwork-scale-factor = 3
+artwork-device-subtype = 2732
+artwork-scale-factor = 2
 
 # home-button-type 2 is the gesture-only case: the lock screen then offers the swipe-to-unlock
 # gesture and draws the home indicator, instead of expecting a physical Home button.
