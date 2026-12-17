@@ -386,7 +386,7 @@ jobs:
           PY
           python3 scripts/build-adreno-metal-plugin.py 2>&1 | tee "$RUNNER_TEMP/metal-plugin.log"
           python3 scripts/make-owner-trust-bundle.py 2>&1 | tee "$RUNNER_TEMP/owner-trust.log"
-          python3 scripts/make-gpu-addon.py --publish --clients "*" \
+          python3 scripts/make-gpu-addon.py --publish --clients iconservicesagent,Preferences \
             build/adreno-metal-plugin/gpu-addon-clients.bin 2>&1 | tee "$RUNNER_TEMP/gpu-addon.log"
           ls -lh build/adreno-metal-plugin/owner-trust.bundle build/adreno-metal-plugin/gpu-addon-clients.bin
 
@@ -419,7 +419,7 @@ jobs:
             .cache/firmware/target-volumes/os-mount build/wallpaper-overlay \
             2>&1 | tee "$RUNNER_TEMP/wallpaper.log"
           rm -f build/adreno-metal-plugin/gpu-addon-clients.bin
-          python3 scripts/make-gpu-addon.py --publish --clients "*" \
+          python3 scripts/make-gpu-addon.py --publish --clients iconservicesagent,Preferences \
             --wallpaper build/wallpaper-overlay \
             build/adreno-metal-plugin/gpu-addon-clients.bin 2>&1 | tee "$RUNNER_TEMP/gpu-addon.log"
           ls -lh build/adreno-metal-plugin/gpu-addon-clients.bin
